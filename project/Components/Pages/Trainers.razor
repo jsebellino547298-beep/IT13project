@@ -1,0 +1,1743 @@
+﻿@page "/trainers"
+@layout MainLayout
+@using System.Diagnostics
+@using System.Linq
+@inject IJSRuntime JSRuntime
+@inject AppDbContext Context
+@inject project.Services.IUserService UserService
+@inject project.Services.IToastService ToastService
+@using project.Models
+@using project.Data
+@using Microsoft.EntityFrameworkCore
+@using Microsoft.EntityFrameworkCore
+
+<div class="members-container">
+    <!-- Loading Indicator -->
+    @if (isLoading)
+    {
+        <div class="loading-overlay">
+            <div class="loading-spinner">Loading trainers...</div>
+        </div>
+    }
+
+    <!-- Page Header - No gaps with sidebar and top -->
+    <div class="page-header">
+        <h1 class="page-title">Trainer Management</h1>
+        <div class="header-actions">
+            <input type="text"
+                   class="search-bar"
+                   placeholder="Search Trainer..."
+                   @bind="searchQuery"
+                   @bind:event="oninput"
+                   @onkeyup="HandleSearch" />
+            <button class="add-member-btn" @onclick="OpenAddTrainerModal">+ Add Trainer</button>
+        </div>
+    </div>
+
+    <!-- Trainers Data Table -->
+    <div class="table-container">
+        <table class="members-table">
+            <thead>
+                <tr>
+                    <th>NAME</th>
+                    <th>SPECIALTY</th>
+                    <th>CONTACT NUMBER</th>
+                    <th>ACTIONS</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (filteredTrainers == null || !filteredTrainers.Any())
+                {
+                    <tr>
+                        <td colspan="4" class="no-data">
+                            <div class="no-data-content">
+                                <span class="no-data-icon">🏋️</span>
+                                <p>No trainers found</p>
+                                <p class="no-data-sub">Add your first trainer to get started</p>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                else
+                {
+                    @foreach (var trainer in filteredTrainers)
+                    {
+                        <tr>
+                            <td>
+                                <div class="member-info">
+                                    <div class="member-avatar">@trainer.FullName.Substring(0, 1).ToUpper()</div>
+                                    <span>@trainer.FullName</span>
+                                </div>
+                            </td>
+                            <td>
+                                <span class="membership-badge @GetSpecialtyClass(trainer.Specialty)">
+                                    @trainer.Specialty
+                                </span>
+                            </td>
+                            <td>@trainer.ContactNumber</td>
+                            <td>
+                                <div class="action-buttons">
+                                    <button class="action-btn schedule-btn" @onclick="() => OpenScheduleModal(trainer)" title="Manage Schedules">
+                                        <img src="/calendar_icon.svg" class="action-icon" alt="Schedule" />
+                                    </button>
+                                    <button class="action-btn edit-btn" @onclick="() => EditTrainer(trainer)" title="Edit">
+                                        <img src="/Newedit_icon.svg" class="action-icon" alt="Edit" />
+                                    </button>
+                                    <button class="action-btn archive-btn" @onclick="() => ShowArchiveConfirmation(trainer)" title="Archive">
+                                        <img src="/archived_icon.svg" class="action-icon" alt="Archive" />
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Add/Edit Trainer Modal -->
+    @if (showModal)
+    {
+        <div class="modal-overlay" @onclick="CloseModal">
+            <div class="modal-content" @onclick:stopPropagation="true">
+                <div class="modal-header">
+                    <h2>@(isEditMode ? "Edit Trainer" : "Add New Trainer")</h2>
+                    <button class="close-btn" @onclick="CloseModal">×</button>
+                </div>
+
+                <div class="modal-body">
+                    <!-- Name Fields -->
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="required">First Name</label>
+                            <input type="text"
+                                   class="form-control @(validationErrors.ContainsKey("FirstName") ? "error" : "")"
+                                   @bind="currentTrainer.FirstName"
+                                   placeholder="Enter first name" />
+                            @if (validationErrors.ContainsKey("FirstName"))
+                            {
+                                <div class="error-message">@validationErrors["FirstName"]</div>
+                            }
+                        </div>
+                        <div class="form-group">
+                            <label>Middle Name</label>
+                            <input type="text"
+                                   class="form-control"
+                                   @bind="currentTrainer.MiddleName"
+                                   placeholder="Enter middle name (optional)" />
+                        </div>
+                        <div class="form-group">
+                            <label class="required">Last Name</label>
+                            <input type="text"
+                                   class="form-control @(validationErrors.ContainsKey("LastName") ? "error" : "")"
+                                   @bind="currentTrainer.LastName"
+                                   placeholder="Enter last name" />
+                            @if (validationErrors.ContainsKey("LastName"))
+                            {
+                                <div class="error-message">@validationErrors["LastName"]</div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="required">Contact Number</label>
+                        <input type="text"
+                               class="form-control @(validationErrors.ContainsKey("ContactNumber") ? "error" : "")"
+                               @bind-value="TrainerContactNumberInput"
+                               @bind-value:event="oninput"
+                               inputmode="numeric"
+                               pattern="[0-9]*"
+                               maxlength="11"
+                               placeholder="09XXXXXXXXX" />
+                        @if (validationErrors.ContainsKey("ContactNumber"))
+                        {
+                            <div class="error-message">@validationErrors["ContactNumber"]</div>
+                        }
+                    </div>
+
+                    <div class="form-group">
+                        <label class="required">Specialty</label>
+                        <div class="select-wrapper">
+                            <select class="form-control select-dropdown @(validationErrors.ContainsKey("Specialty") ? "error" : "")"
+                                    @bind="currentTrainer.Specialty">
+                                <option value="">Select specialty</option>
+                                <option value="Strength Training">Strength Training</option>
+                                <option value="Cardio">Cardio</option>
+                                <option value="Yoga">Yoga</option>
+                                <option value="Pilates">Pilates</option>
+                                <option value="CrossFit">CrossFit</option>
+                                <option value="Personal Training">Personal Training</option>
+                            </select>
+                            <span class="dropdown-arrow">▼</span>
+                        </div>
+                        @if (validationErrors.ContainsKey("Specialty"))
+                        {
+                            <div class="error-message">@validationErrors["Specialty"]</div>
+                        }
+                    </div>
+
+                    <!-- General error message -->
+                    @if (validationErrors.ContainsKey("General"))
+                    {
+                        <div class="general-error-message">
+                            @validationErrors["General"]
+                        </div>
+                    }
+                </div>
+
+                <div class="modal-footer">
+                    <button class="btn btn-cancel" @onclick="CloseModal">Cancel</button>
+                    <button class="btn btn-save" @onclick="SaveTrainer">
+                        @(isEditMode ? "Update" : "Add") Trainer
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Archive Confirmation Modal -->
+    @if (showArchiveConfirmation)
+    {
+        <div class="modal-overlay" @onclick="CloseArchiveConfirmation">
+            <div class="modal-content confirmation-modal" @onclick:stopPropagation="true">
+                <div class="modal-header">
+                    <h2>Archive Trainer</h2>
+                    <button class="close-btn" @onclick="CloseArchiveConfirmation">×</button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="confirmation-content text-only">
+                        <h3>Archive Trainer</h3>
+                        <p>You are about to archive <strong>@selectedTrainer?.FullName</strong>.</p>
+                        <p class="confirmation-warning">This will remove the trainer from the active list. Continue?</p>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button class="btn btn-cancel" @onclick="CloseArchiveConfirmation">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmArchive">Yes, Archive Trainer</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Schedule Management Modal -->
+    @if (showScheduleModal)
+    {
+        <div class="modal-overlay" @onclick="CloseScheduleModal">
+            <div class="modal-content schedule-modal" @onclick:stopPropagation="true">
+                <div class="modal-header">
+                    <h2>Manage Schedules - @selectedTrainerForSchedule?.FullName</h2>
+                    <button class="close-btn" @onclick="CloseScheduleModal">×</button>
+                </div>
+
+                <div class="modal-body">
+                    @if (!string.IsNullOrWhiteSpace(scheduleError))
+                    {
+                        <div class="general-error-message">@scheduleError</div>
+                    }
+
+                    <!-- Add New Schedule Form -->
+                    <div class="schedule-form-section">
+                        <h3>Add New Schedule</h3>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label class="required">Day of Week</label>
+                                <div class="select-wrapper">
+                                    <select class="form-control select-dropdown" @bind="newSchedule.DayOfWeek">
+                                        <option value="0">Sunday</option>
+                                        <option value="1">Monday</option>
+                                        <option value="2">Tuesday</option>
+                                        <option value="3">Wednesday</option>
+                                        <option value="4">Thursday</option>
+                                        <option value="5">Friday</option>
+                                        <option value="6">Saturday</option>
+                                    </select>
+                                    <span class="dropdown-arrow">▼</span>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label class="required">Start Time</label>
+                                <input type="time" class="form-control" value="@StartTimeString" @onchange="OnStartTimeChanged" />
+                            </div>
+                            <div class="form-group">
+                                <label class="required">End Time</label>
+                                <input type="time" class="form-control" value="@EndTimeString" @onchange="OnEndTimeChanged" />
+                            </div>
+                            <div class="form-group">
+                                <label>Available</label>
+                                <div class="checkbox-wrapper">
+                                    <input type="checkbox" @bind="newSchedule.IsAvailable" />
+                                    <span>Schedule is active</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="form-actions">
+                            <button class="btn btn-primary" @onclick="AddSchedule">Add Schedule</button>
+                        </div>
+                    </div>
+
+                    <div class="divider"></div>
+
+                    <!-- Existing Schedules List -->
+                    <div class="schedules-list-section">
+                        <h3>Existing Schedules</h3>
+                        @if (trainerSchedules == null || !trainerSchedules.Any())
+                        {
+                            <div class="empty-schedules">
+                                <p>No schedules configured yet. Add a schedule above.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="schedules-table">
+                                <table class="schedule-list-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Day</th>
+                                            <th>Start Time</th>
+                                            <th>End Time</th>
+                                            <th>Status</th>
+                                            <th>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var schedule in trainerSchedules.OrderBy(s => s.DayOfWeek).ThenBy(s => s.StartTime))
+                                        {
+                                            <tr>
+                                                <td>@GetDayName(schedule.DayOfWeek)</td>
+                                                <td>@FormatTimeWithAmPm(schedule.StartTime)</td>
+                                                <td>@FormatTimeWithAmPm(schedule.EndTime)</td>
+                                                <td>
+                                                    <span class="status-badge @(schedule.IsAvailable ? "status-available" : "status-unavailable")">
+                                                        @(schedule.IsAvailable ? "Available" : "Unavailable")
+                                                    </span>
+                                                </td>
+                                                <td>
+                                                    <button class="btn-small btn-danger" @onclick="() => DeleteSchedule(schedule)">Archive</button>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button class="btn btn-cancel" @onclick="CloseScheduleModal">Close</button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private string searchQuery = "";
+    private bool showModal = false;
+    private bool isEditMode = false;
+    private Trainer currentTrainer = new Trainer();
+    private List<Trainer> trainers = new List<Trainer>();
+    private List<Trainer> filteredTrainers = new List<Trainer>();
+    private Dictionary<string, string> validationErrors = new Dictionary<string, string>();
+    private string TrainerContactNumberInput
+    {
+        get => currentTrainer.ContactNumber;
+        set
+        {
+            var digits = new string((value ?? string.Empty).Where(char.IsDigit).Take(11).ToArray());
+            currentTrainer.ContactNumber = digits;
+        }
+    }
+
+    private bool showArchiveConfirmation = false;
+    private Trainer? selectedTrainer;
+    private bool isLoading = false;
+
+    // Schedule Management
+    private bool showScheduleModal = false;
+    private Trainer? selectedTrainerForSchedule;
+    private List<TrainerSchedule> trainerSchedules = new List<TrainerSchedule>();
+    private TrainerSchedule newSchedule = new TrainerSchedule();
+    private string scheduleError = "";
+
+    // Helper properties for time input display formatting
+    private string StartTimeString
+    {
+        get
+        {
+            var hours = newSchedule.StartTime.Hours.ToString("00");
+            var minutes = newSchedule.StartTime.Minutes.ToString("00");
+            return $"{hours}:{minutes}";
+        }
+    }
+    
+    private string EndTimeString
+    {
+        get
+        {
+            var hours = newSchedule.EndTime.Hours.ToString("00");
+            var minutes = newSchedule.EndTime.Minutes.ToString("00");
+            return $"{hours}:{minutes}";
+        }
+    }
+
+    private void OnStartTimeChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        Console.WriteLine($"[DEBUG] OnStartTimeChanged called with value: {value}");
+        if (!string.IsNullOrWhiteSpace(value) && TimeSpan.TryParse(value, out var parsedTime))
+        {
+            newSchedule.StartTime = parsedTime;
+            Console.WriteLine($"[DEBUG] StartTime updated to: {newSchedule.StartTime} ({newSchedule.StartTime.TotalMinutes} minutes)");
+            StateHasChanged();
+        }
+        else
+        {
+            Console.WriteLine($"[DEBUG] OnStartTimeChanged unable to parse '{value}'");
+        }
+    }
+
+    private void OnEndTimeChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        Console.WriteLine($"[DEBUG] OnEndTimeChanged called with value: {value}");
+        if (!string.IsNullOrWhiteSpace(value) && TimeSpan.TryParse(value, out var parsedTime))
+        {
+            newSchedule.EndTime = parsedTime;
+            Console.WriteLine($"[DEBUG] EndTime updated to: {newSchedule.EndTime} ({newSchedule.EndTime.TotalMinutes} minutes)");
+            StateHasChanged();
+        }
+        else
+        {
+            Console.WriteLine($"[DEBUG] OnEndTimeChanged unable to parse '{value}'");
+        }
+    }
+
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTrainersFromDatabase();
+    }
+
+    private async Task LoadTrainersFromDatabase()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            // FIXED: Use injected Context instead of creating new AppDbContext
+            trainers = await Context.Trainers.ToListAsync();
+            filteredTrainers = trainers;
+
+            await JSRuntime.InvokeVoidAsync("console.log", $"Loaded {trainers.Count} trainers from database");
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error loading trainers: {ex.Message}");
+            await JSRuntime.InvokeVoidAsync("console.error", $"Database error: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void HandleSearch()
+    {
+        if (string.IsNullOrWhiteSpace(searchQuery))
+        {
+            filteredTrainers = trainers;
+        }
+        else
+        {
+            filteredTrainers = trainers.Where(t =>
+                t.FullName.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                t.Specialty.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                t.ContactNumber.Contains(searchQuery, StringComparison.OrdinalIgnoreCase)
+            ).ToList();
+        }
+    }
+
+    private void OpenAddTrainerModal()
+    {
+        isEditMode = false;
+        currentTrainer = new Trainer();
+        validationErrors.Clear();
+        showModal = true;
+        StateHasChanged();
+    }
+
+    private void EditTrainer(Trainer trainer)
+    {
+        isEditMode = true;
+        currentTrainer = new Trainer
+        {
+            TrainerID = trainer.TrainerID,
+            FirstName = trainer.FirstName,
+            MiddleName = trainer.MiddleName,
+            LastName = trainer.LastName,
+            ContactNumber = trainer.ContactNumber,
+            Specialty = trainer.Specialty
+        };
+        validationErrors.Clear();
+        showModal = true;
+        StateHasChanged();
+    }
+
+    private void ShowArchiveConfirmation(Trainer trainer)
+    {
+        selectedTrainer = trainer;
+        showArchiveConfirmation = true;
+        StateHasChanged();
+    }
+
+    private void CloseArchiveConfirmation()
+    {
+        showArchiveConfirmation = false;
+        selectedTrainer = null;
+        StateHasChanged();
+    }
+
+    private async Task ConfirmArchive()
+    {
+        if (selectedTrainer != null)
+        {
+            try
+            {
+                // FIXED: Use injected Context instead of creating new AppDbContext
+                var trainer = await Context.Trainers.FindAsync(selectedTrainer.TrainerID);
+                if (trainer != null)
+                {
+                    var trainerId = trainer.TrainerID;
+
+                    // 1) Detach trainer from members (do NOT delete members)
+                    var members = await Context.Members
+                        .Where(m => m.TrainerID == trainerId)
+                        .ToListAsync();
+                    foreach (var member in members)
+                    {
+                        member.TrainerID = null;
+                        member.TrainerScheduleID = null;
+                    }
+
+                    // 2) Detach trainer from walk-ins (do NOT delete walk-ins)
+                    var walkins = await Context.WalkIns
+                        .Where(w => w.TrainerID == trainerId)
+                        .ToListAsync();
+                    foreach (var walkin in walkins)
+                    {
+                        walkin.TrainerID = null;
+                        walkin.TrainerScheduleID = null;
+                    }
+
+                    // 3) Remove any trainer schedules
+                    var schedules = await Context.TrainerSchedules
+                        .Where(ts => ts.TrainerID == trainerId)
+                        .ToListAsync();
+                    if (schedules.Any())
+                    {
+                        Context.TrainerSchedules.RemoveRange(schedules);
+                    }
+
+                    // 4) Remove any linked user accounts that reference this trainer
+                    var linkedUsers = await Context.Users
+                        .Where(u => u.TrainerID == trainerId)
+                        .ToListAsync();
+                    if (linkedUsers.Any())
+                    {
+                        Context.Users.RemoveRange(linkedUsers);
+                    }
+
+                    // 5) Finally remove the trainer record itself
+                    Context.Trainers.Remove(trainer);
+
+                    await Context.SaveChangesAsync();
+                    await LoadTrainersFromDatabase();
+                    CloseArchiveConfirmation();
+                    ToastService.ShowSuccess("Archived successfully");
+                }
+            }
+            catch (Exception ex)
+            {
+                var inner = ex.InnerException?.Message ?? "No inner exception";
+                ToastService.ShowError($"Error archiving trainer: {ex.Message}");
+            }
+        }
+    }
+
+    private void ValidateForm()
+    {
+        validationErrors.Clear();
+
+        if (string.IsNullOrWhiteSpace(currentTrainer.FirstName))
+        {
+            validationErrors["FirstName"] = "First name is required";
+        }
+
+        if (string.IsNullOrWhiteSpace(currentTrainer.LastName))
+        {
+            validationErrors["LastName"] = "Last name is required";
+        }
+
+        if (string.IsNullOrWhiteSpace(currentTrainer.ContactNumber))
+        {
+            validationErrors["ContactNumber"] = "Contact number is required";
+        }
+        else
+        {
+            var digitsOnly = new string(currentTrainer.ContactNumber.Where(char.IsDigit).ToArray());
+            if (digitsOnly.Length != 11)
+            {
+                validationErrors["ContactNumber"] = "Contact number must be 11 digits";
+            }
+            else
+            {
+                currentTrainer.ContactNumber = digitsOnly;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(currentTrainer.Specialty))
+        {
+            validationErrors["Specialty"] = "Specialty is required";
+        }
+
+        if (validationErrors.Count > 0)
+        {
+            validationErrors["General"] = "Please fill in all required fields";
+        }
+    }
+
+    private async Task SaveTrainer()
+    {
+        ValidateForm();
+
+        if (validationErrors.Count > 0)
+        {
+            StateHasChanged();
+            return;
+        }
+
+        try
+        {
+            // FIXED: Use injected Context instead of creating new AppDbContext
+            if (isEditMode)
+            {
+                var trainer = await Context.Trainers
+                    .FirstOrDefaultAsync(t => t.TrainerID == currentTrainer.TrainerID);
+
+                if (trainer == null)
+                {
+                    validationErrors["General"] = "Trainer not found. Please refresh the page.";
+                    StateHasChanged();
+                    return;
+                }
+
+                trainer.FirstName = currentTrainer.FirstName;
+                trainer.MiddleName = currentTrainer.MiddleName;
+                trainer.LastName = currentTrainer.LastName;
+                trainer.ContactNumber = currentTrainer.ContactNumber;
+                trainer.Specialty = currentTrainer.Specialty;
+
+                await Context.SaveChangesAsync();
+                ToastService.ShowSuccess("Updated successfully");
+            }
+            else
+            {
+                // Create new trainer
+                Context.Trainers.Add(currentTrainer);
+                await Context.SaveChangesAsync();
+
+                // Automatically create linked user account for this trainer
+                await CreateTrainerUserAccountAsync(currentTrainer);
+
+                ToastService.ShowSuccess("Added successfully");
+            }
+
+            await LoadTrainersFromDatabase();
+            CloseModal();
+        }
+        catch (Exception ex)
+        {
+            validationErrors["General"] = $"Error saving trainer: {ex.Message}";
+            StateHasChanged();
+        }
+    }
+
+    private void CloseModal()
+    {
+        showModal = false;
+        currentTrainer = new Trainer();
+        validationErrors.Clear();
+        StateHasChanged();
+    }
+
+    private string GetSpecialtyClass(string specialty)
+    {
+        return $"specialty-{specialty.ToLower().Replace(" ", "-")}";
+    }
+
+    /// <summary>
+    /// Automatically creates a User record for a new trainer so that
+    /// the admin can manage the account (set password, etc.) in Settings.
+    /// </summary>
+    private async Task CreateTrainerUserAccountAsync(Trainer trainer)
+    {
+        try
+        {
+            // Avoid duplicate accounts for the same trainer
+            var existingUser = await Context.Users.FirstOrDefaultAsync(u => u.TrainerID == trainer.TrainerID);
+            if (existingUser != null)
+            {
+                return;
+            }
+
+            // Get Trainer role (fall back to RoleID = 0 if not found)
+            var trainerRole = await Context.Roles.FirstOrDefaultAsync(r => r.RoleName == "Trainer");
+            var roleId = trainerRole?.RoleID ?? 0;
+
+            // Generate a simple username based on trainer name (admin can change later)
+            var baseUsername = $"{trainer.FirstName}.{trainer.LastName}".Replace(" ", "").ToLower();
+            var username = baseUsername;
+            int counter = 1;
+            while (await Context.Users.AnyAsync(u => u.Username == username))
+            {
+                username = $"{baseUsername}{counter++}";
+            }
+
+            var user = new User
+            {
+                Username = username,
+                Password = "changeme", // Admin should reset in Account Management
+                FirstName = trainer.FirstName,
+                LastName = trainer.LastName,
+                Email = string.Empty,
+                RoleID = roleId,
+                IsActive = true,
+                TrainerID = trainer.TrainerID
+            };
+
+            // createdByUserId is not tracked currently; pass 0
+            await UserService.CreateUserAsync(user, 0);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error creating trainer user account: {ex.Message}");
+        }
+    }
+
+    // Schedule Management Methods
+    private async Task OpenScheduleModal(Trainer trainer)
+    {
+        selectedTrainerForSchedule = trainer;
+        newSchedule = new TrainerSchedule
+        {
+            TrainerID = trainer.TrainerID,
+            DayOfWeek = 1, // Default to Monday
+            StartTime = new TimeSpan(9, 0, 0), // 9:00 AM
+            EndTime = new TimeSpan(11, 0, 0), // 11:00 AM
+            IsAvailable = true
+        };
+        scheduleError = "";
+        await LoadTrainerSchedules(trainer.TrainerID);
+        showScheduleModal = true;
+        StateHasChanged();
+    }
+
+    private void CloseScheduleModal()
+    {
+        showScheduleModal = false;
+        selectedTrainerForSchedule = null;
+        trainerSchedules = new List<TrainerSchedule>();
+        newSchedule = new TrainerSchedule();
+        scheduleError = "";
+        StateHasChanged();
+    }
+
+    private async Task LoadTrainerSchedules(int trainerId)
+    {
+        try
+        {
+            trainerSchedules = await Context.TrainerSchedules
+                .Where(ts => ts.TrainerID == trainerId)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            scheduleError = $"Error loading schedules: {ex.Message}";
+        }
+    }
+
+    private async Task AddSchedule()
+    {
+        scheduleError = "";
+
+        // Debug: Log the current newSchedule values
+        Console.WriteLine($"[DEBUG] AddSchedule called - New Schedule: Day={newSchedule.DayOfWeek}, Start={newSchedule.StartTime} ({FormatTimeWithAmPm(newSchedule.StartTime)}), End={newSchedule.EndTime} ({FormatTimeWithAmPm(newSchedule.EndTime)})");
+
+        // Validation
+        if (selectedTrainerForSchedule == null)
+        {
+            scheduleError = "No trainer selected.";
+            StateHasChanged();
+            return;
+        }
+
+        // Validate that end time is after start time
+        if (newSchedule.EndTime <= newSchedule.StartTime)
+        {
+            scheduleError = $"End time ({FormatTimeWithAmPm(newSchedule.EndTime)}) must be after start time ({FormatTimeWithAmPm(newSchedule.StartTime)}). Please check your time entries. Note: If you meant PM, make sure the time picker shows PM, not AM.";
+            StateHasChanged();
+            return;
+        }
+
+        // Check for overlapping schedules - only flag if times actually overlap on the same day
+        // A trainer can have multiple schedules on the same day as long as times don't overlap
+        // Two time ranges overlap if they share any common time period
+        var sameDaySchedules = trainerSchedules
+            .Where(s => s.DayOfWeek == newSchedule.DayOfWeek && s.IsAvailable)
+            .ToList();
+        
+        Console.WriteLine($"[DEBUG] Found {sameDaySchedules.Count} existing schedules on {GetDayName(newSchedule.DayOfWeek)}");
+        Console.WriteLine($"[DEBUG] New schedule: {GetDayName(newSchedule.DayOfWeek)} {FormatTimeWithAmPm(newSchedule.StartTime)} - {FormatTimeWithAmPm(newSchedule.EndTime)} ({newSchedule.StartTime.TotalMinutes} - {newSchedule.EndTime.TotalMinutes} minutes)");
+
+        // Check for overlapping schedules - only flag if times actually overlap on the same day
+        // A trainer can have multiple schedules on the same day as long as times don't overlap
+        var hasOverlap = false;
+        TrainerSchedule? conflictingSchedule = null;
+
+        foreach (var existingSchedule in sameDaySchedules)
+        {
+            // Skip invalid existing schedules
+            if (existingSchedule.EndTime <= existingSchedule.StartTime)
+            {
+                Console.WriteLine($"[DEBUG] Skipping invalid schedule: {FormatTimeWithAmPm(existingSchedule.StartTime)} - {FormatTimeWithAmPm(existingSchedule.EndTime)}");
+                continue;
+            }
+            
+            var newStartMinutes = newSchedule.StartTime.TotalMinutes;
+            var newEndMinutes = newSchedule.EndTime.TotalMinutes;
+            var existingStartMinutes = existingSchedule.StartTime.TotalMinutes;
+            var existingEndMinutes = existingSchedule.EndTime.TotalMinutes;
+            
+            // Two time ranges overlap if they share any common time period
+            // Overlap formula: newStart < existingEnd AND newEnd > existingStart
+            // This means:
+            // - New schedule starts before existing schedule ends, AND
+            // - New schedule ends after existing schedule starts
+            // Examples:
+            // - 9am-11am (540-660) and 10am-12pm (600-720): overlap (600-660 is common) ✓
+            // - 9am-11am (540-660) and 12pm-1pm (720-780): NO overlap (720 is NOT < 660) ✓
+            // - 9am-11am (540-660) and 8am-10am (480-600): overlap (540-600 is common) ✓
+            
+            // Check for overlap: ranges overlap if newStart < existingEnd AND newEnd > existingStart
+            bool overlaps = (newStartMinutes < existingEndMinutes) && (newEndMinutes > existingStartMinutes);
+            
+            Console.WriteLine($"[DEBUG] Comparing: New ({FormatTimeWithAmPm(newSchedule.StartTime)} - {FormatTimeWithAmPm(newSchedule.EndTime)}, {newStartMinutes}-{newEndMinutes} min)");
+            Console.WriteLine($"[DEBUG]          vs Existing ({FormatTimeWithAmPm(existingSchedule.StartTime)} - {FormatTimeWithAmPm(existingSchedule.EndTime)}, {existingStartMinutes}-{existingEndMinutes} min)");
+            Console.WriteLine($"[DEBUG]   Condition 1: {newStartMinutes} < {existingEndMinutes} = {newStartMinutes < existingEndMinutes}");
+            Console.WriteLine($"[DEBUG]   Condition 2: {newEndMinutes} > {existingStartMinutes} = {newEndMinutes > existingStartMinutes}");
+            Console.WriteLine($"[DEBUG]   RESULT: overlaps = {overlaps}");
+            
+            if (overlaps)
+            {
+                hasOverlap = true;
+                conflictingSchedule = existingSchedule;
+                Console.WriteLine($"[DEBUG] *** OVERLAP DETECTED! Breaking loop. ***");
+                break;
+            }
+            else
+            {
+                Console.WriteLine($"[DEBUG] No overlap - schedules can coexist on same day.");
+            }
+        }
+
+        if (hasOverlap && conflictingSchedule != null)
+        {
+            scheduleError = $"This schedule ({FormatTimeWithAmPm(newSchedule.StartTime)} - {FormatTimeWithAmPm(newSchedule.EndTime)}) overlaps with an existing schedule ({GetDayName(conflictingSchedule.DayOfWeek)} {FormatTimeWithAmPm(conflictingSchedule.StartTime)} - {FormatTimeWithAmPm(conflictingSchedule.EndTime)}). Please choose a different time.";
+            StateHasChanged();
+            return;
+        }
+
+        try
+        {
+            newSchedule.TrainerID = selectedTrainerForSchedule.TrainerID;
+            Context.TrainerSchedules.Add(newSchedule);
+            await Context.SaveChangesAsync();
+
+            // Reset form
+            newSchedule = new TrainerSchedule
+            {
+                TrainerID = selectedTrainerForSchedule.TrainerID,
+                DayOfWeek = 1,
+                StartTime = new TimeSpan(9, 0, 0),
+                EndTime = new TimeSpan(11, 0, 0),
+                IsAvailable = true
+            };
+
+            await LoadTrainerSchedules(selectedTrainerForSchedule.TrainerID);
+            ToastService.ShowSuccess("Added successfully");
+        }
+        catch (Exception ex)
+        {
+            scheduleError = $"Error adding schedule: {ex.Message}";
+            ToastService.ShowError($"Error adding schedule: {ex.Message}");
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task DeleteSchedule(TrainerSchedule schedule)
+    {
+        var confirm = await JSRuntime.InvokeAsync<bool>("confirm", 
+            $"Delete schedule: {GetDayName(schedule.DayOfWeek)} {FormatTimeWithAmPm(schedule.StartTime)} - {FormatTimeWithAmPm(schedule.EndTime)}?");
+
+        if (!confirm)
+            return;
+
+        try
+        {
+            var scheduleToDelete = await Context.TrainerSchedules.FindAsync(schedule.TrainerScheduleID);
+            if (scheduleToDelete != null)
+            {
+                Context.TrainerSchedules.Remove(scheduleToDelete);
+                await Context.SaveChangesAsync();
+                await LoadTrainerSchedules(selectedTrainerForSchedule!.TrainerID);
+                ToastService.ShowSuccess("Archived successfully");
+            }
+        }
+        catch (Exception ex)
+        {
+            scheduleError = $"Error deleting schedule: {ex.Message}";
+            ToastService.ShowError($"Error deleting schedule: {ex.Message}");
+            StateHasChanged();
+        }
+    }
+
+    private string GetDayName(byte dayOfWeek)
+    {
+        return dayOfWeek switch
+        {
+            0 => "Sunday",
+            1 => "Monday",
+            2 => "Tuesday",
+            3 => "Wednesday",
+            4 => "Thursday",
+            5 => "Friday",
+            6 => "Saturday",
+            _ => "Unknown"
+        };
+    }
+
+    private string FormatTimeWithAmPm(TimeSpan time)
+    {
+        var hours = time.Hours;
+        var minutes = time.Minutes;
+        var period = hours >= 12 ? "PM" : "AM";
+        var displayHours = hours % 12;
+        if (displayHours == 0) displayHours = 12; // 12:00 should show as 12, not 0
+        return $"{displayHours:00}:{minutes:00} {period}";
+    }
+}
+
+<style>
+    /* Your existing CSS styles remain exactly the same */
+    .loading-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(255, 255, 255, 0.8);
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        z-index: 9999;
+    }
+
+    .loading-spinner {
+        padding: 20px;
+        background: white;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+        font-weight: 600;
+    }
+
+    .members-container {
+        padding: 30px;
+        background: #ffffff;
+        min-height: 0; /* let content height control scroll, no forced page scroll */
+    }
+
+    /* Page Header */
+    .page-header {
+        background: white;
+        padding: 25px 30px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin: 0 0 30px 0;
+        border-radius: 10px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+
+    .page-title {
+        font-size: 24px;
+        font-weight: 600;
+        margin: 0;
+        color: #333;
+    }
+
+    .header-actions {
+        display: flex;
+        gap: 15px;
+        align-items: center;
+    }
+
+    .search-bar {
+        padding: 10px 15px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        width: 250px;
+        font-size: 14px;
+        transition: all 0.3s;
+    }
+
+        .search-bar:focus {
+            outline: none;
+            border-color: #5cb85c;
+            box-shadow: 0 0 0 3px rgba(92, 184, 92, 0.1);
+        }
+
+    .add-member-btn {
+        background: #5cb85c;
+        color: white;
+        border: none;
+        padding: 10px 20px;
+        border-radius: 6px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.3s;
+    }
+
+        .add-member-btn:hover {
+            background: #4cae4c;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(92, 184, 92, 0.3);
+        }
+
+    /* Table Container */
+    .table-container {
+        margin: 0;
+        background: white;
+        border-radius: 10px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        overflow-x: auto;
+        overflow-y: auto; /* will only show if table itself grows taller than viewport */
+    }
+
+    .members-table {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+        .members-table thead {
+            background: #234060;
+            color: white;
+        }
+
+        .members-table th {
+            padding: 16px;
+            text-align: left;
+            font-weight: 600;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            border-bottom: 2px solid #1a3450;
+        }
+
+        .members-table td {
+            padding: 16px;
+            border-bottom: 1px solid #f0f0f0;
+            color: #333;
+        }
+
+        .members-table tbody tr {
+            transition: background 0.2s;
+        }
+
+            .members-table tbody tr:hover {
+                background: #f8f9fa;
+            }
+
+    .member-info {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .member-avatar {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+        font-size: 14px;
+    }
+
+    /* Specialty Badges */
+    .membership-badge {
+        padding: 6px 12px;
+        border-radius: 20px;
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+    }
+
+    .specialty-strength {
+        background: #e3f2fd;
+        color: #1976d2;
+    }
+
+    .specialty-cardio {
+        background: #f3e5f5;
+        color: #7b1fa2;
+    }
+
+    .specialty-yoga {
+        background: #e8f5e8;
+        color: #2e7d32;
+    }
+
+    .specialty-pilates {
+        background: #fff3e0;
+        color: #e65100;
+    }
+
+    .specialty-crossfit {
+        background: #fce4ec;
+        color: #c2185b;
+    }
+
+    .specialty-personal {
+        background: #e1f5fe;
+        color: #0277bd;
+    }
+
+    .action-buttons {
+        display: flex;
+        gap: 8px;
+    }
+
+    .action-btn {
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        padding: 8px;
+        border-radius: 6px;
+        transition: all 0.2s;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+    }
+
+    .action-icon {
+        width: 18px;
+        height: 18px;
+        transition: all 0.2s;
+    }
+
+    .edit-btn {
+        background: transparent !important;
+        color: #333;
+    }
+
+        .edit-btn:hover {
+            background: transparent !important;
+            transform: scale(1.1);
+        }
+
+            .edit-btn:hover .action-icon {
+                filter: brightness(1.15);
+            }
+
+    .archive-btn {
+        background: transparent !important;
+        color: #333;
+    }
+
+        .archive-btn:hover {
+            background: transparent !important;
+            transform: scale(1.1);
+        }
+
+            .archive-btn:hover .action-icon {
+                filter: brightness(1.15);
+            }
+
+    .schedule-btn {
+        background: transparent !important;
+        color: #333;
+    }
+
+        .schedule-btn:hover {
+            background: transparent !important;
+            transform: scale(1.1);
+        }
+
+            .schedule-btn:hover .action-icon {
+                filter: brightness(1.15);
+            }
+
+    .no-data {
+        text-align: center;
+        padding: 60px 20px;
+    }
+
+    .no-data-content {
+        color: #999;
+    }
+
+    .no-data-icon {
+        font-size: 64px;
+        display: block;
+        margin-bottom: 16px;
+    }
+
+    .no-data-content p {
+        margin: 8px 0;
+        font-size: 16px;
+    }
+
+    .no-data-sub {
+        font-size: 14px;
+        color: #bbb;
+    }
+
+    /* Modal Styles */
+    .modal-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.5);
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        z-index: 1000;
+        padding: 20px;
+        box-sizing: border-box;
+    }
+
+    .modal-content {
+        background: white;
+        border-radius: 12px;
+        width: 90%;
+        max-width: 500px;
+        max-height: 90vh;
+        overflow-y: auto;
+        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+        display: flex;
+        flex-direction: column;
+    }
+
+    .modal-header {
+        padding: 20px 24px;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-shrink: 0;
+    }
+
+        .modal-header h2 {
+            margin: 0;
+            font-size: 22px;
+            color: #333;
+        }
+
+    .close-btn {
+        background: transparent;
+        border: none;
+        font-size: 32px;
+        color: #999;
+        cursor: pointer;
+        line-height: 1;
+        padding: 0;
+        width: 32px;
+        height: 32px;
+        transition: color 0.2s;
+    }
+
+        .close-btn:hover {
+            color: #333;
+        }
+
+    .modal-body {
+        padding: 24px;
+        overflow-y: auto;
+        flex: 1;
+        max-height: calc(90vh - 140px);
+    }
+
+    .form-group {
+        margin-bottom: 20px;
+        position: relative;
+    }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #333;
+            font-size: 14px;
+        }
+
+    .form-control {
+        width: 100%;
+        padding: 12px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        font-size: 15px;
+        transition: all 0.3s;
+    }
+
+        .form-control:focus {
+            outline: none;
+            border-color: #5cb85c;
+            box-shadow: 0 0 0 3px rgba(92, 184, 92, 0.1);
+        }
+
+        /* Error state for form controls */
+        .form-control.error {
+            border-color: #e74c3c;
+            box-shadow: 0 0 0 3px rgba(231, 76, 60, 0.1);
+        }
+
+            .form-control.error:focus {
+                border-color: #e74c3c;
+                box-shadow: 0 0 0 3px rgba(231, 76, 60, 0.1);
+            }
+
+    /* Error message styles */
+    .error-message {
+        color: #e74c3c;
+        font-size: 12px;
+        margin-top: 4px;
+        font-weight: 500;
+        display: block;
+        height: 16px;
+        overflow: hidden;
+    }
+
+    .general-error-message {
+        background: #ffeaea;
+        color: #e74c3c;
+        padding: 12px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 500;
+        border: 1px solid #ffcdd2;
+        margin-top: 10px;
+        text-align: center;
+    }
+
+    /* Enhanced Dropdown Styles */
+    .select-wrapper {
+        position: relative;
+        display: inline-block;
+        width: 100%;
+    }
+
+    .select-dropdown {
+        appearance: none;
+        -webkit-appearance: none;
+        -moz-appearance: none;
+        padding-right: 40px;
+        background: white;
+        cursor: pointer;
+        width: 100%;
+        padding: 12px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        font-size: 15px;
+        transition: all 0.3s;
+    }
+
+    .dropdown-arrow {
+        position: absolute;
+        right: 15px;
+        top: 50%;
+        transform: translateY(-50%);
+        pointer-events: none;
+        color: #666;
+        font-size: 12px;
+        transition: all 0.2s;
+    }
+
+    .select-dropdown:focus + .dropdown-arrow {
+        color: #5cb85c;
+        transform: translateY(-50%) rotate(180deg);
+    }
+
+    .select-dropdown:hover {
+        border-color: #5cb85c;
+    }
+
+    .select-dropdown:focus {
+        outline: none;
+        border-color: #5cb85c;
+        box-shadow: 0 0 0 3px rgba(92, 184, 92, 0.1);
+    }
+
+    .select-dropdown.error {
+        border-color: #e74c3c;
+        box-shadow: 0 0 0 3px rgba(231, 76, 60, 0.1);
+    }
+
+    .modal-footer {
+        padding: 16px 24px;
+        border-top: 1px solid #eee;
+        display: flex;
+        justify-content: flex-end;
+        gap: 12px;
+        flex-shrink: 0;
+    }
+
+    .btn {
+        padding: 10px 20px;
+        border: none;
+        border-radius: 8px;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.3s;
+    }
+
+    .btn-cancel {
+        background: #f5f5f5;
+        color: #666;
+    }
+
+        .btn-cancel:hover {
+            background: #e0e0e0;
+        }
+
+    .btn-save {
+        background: #5cb85c;
+        color: white;
+    }
+
+        .btn-save:hover {
+            background: #4cae4c;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(92, 184, 92, 0.3);
+        }
+
+    /* Additional CSS for the modified modal */
+    .form-row {
+        display: flex;
+        gap: 15px;
+    }
+
+        .form-row .form-group {
+            flex: 1;
+        }
+
+    .required::after {
+        content: " *";
+        color: #e74c3c;
+    }
+
+    .divider {
+        height: 1px;
+        background-color: #eee;
+        margin: 20px 0;
+        border: none;
+    }
+
+    /* NEW STYLES FOR CONFIRMATION MODAL */
+    .confirmation-modal {
+        max-width: 500px;
+    }
+
+    .confirmation-content {
+        text-align: center;
+        padding: 10px 0;
+    }
+
+    .confirmation-icon {
+        font-size: 64px;
+        margin-bottom: 20px;
+    }
+
+    .confirmation-content h3 {
+        margin: 0 0 15px 0;
+        color: #333;
+        font-size: 24px;
+    }
+
+    .confirmation-content p {
+        margin: 10px 0;
+        color: #666;
+        line-height: 1.5;
+    }
+
+    .confirmation-warning {
+        color: #e74c3c !important;
+        font-weight: 600;
+        background: #ffeaa7;
+        padding: 10px;
+        border-radius: 8px;
+        margin-top: 15px !important;
+    }
+
+    .btn-danger {
+        background: #e74c3c;
+        color: white;
+    }
+
+        .btn-danger:hover {
+            background: #c0392b;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(231, 76, 60, 0.3);
+        }
+
+    /* Responsive design for smaller screens */
+    @@media (max-width: 768px) {
+        .action-buttons {
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .action-btn {
+            width: 32px;
+            height: 32px;
+        }
+
+        .action-icon {
+            width: 16px;
+            height: 16px;
+        }
+
+        .header-actions {
+            flex-direction: column;
+            gap: 10px;
+            align-items: flex-start;
+        }
+
+        .search-bar {
+            width: 100%;
+        }
+
+        .confirmation-modal {
+            max-width: 95%;
+        }
+
+        .confirmation-icon {
+            font-size: 48px;
+        }
+
+        .confirmation-content h3 {
+            font-size: 20px;
+        }
+    }
+
+    /* Schedule Management Modal Styles */
+    .schedule-modal {
+        max-width: 800px;
+    }
+
+    .schedule-form-section {
+        margin-bottom: 30px;
+    }
+
+    .schedule-form-section h3 {
+        font-size: 18px;
+        color: #234060;
+        margin: 0 0 15px 0;
+        font-weight: 600;
+    }
+
+    .form-row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 15px;
+        margin-bottom: 15px;
+    }
+
+    .form-group {
+        margin-bottom: 15px;
+    }
+
+    .form-group label {
+        display: block;
+        margin-bottom: 6px;
+        font-weight: 600;
+        color: #333;
+        font-size: 13px;
+    }
+
+    .form-group label.required::after {
+        content: " *";
+        color: #e74c3c;
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 10px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 14px;
+        box-sizing: border-box;
+    }
+
+    .form-control:focus {
+        outline: none;
+        border-color: #234060;
+        box-shadow: 0 0 0 3px rgba(35, 64, 96, 0.1);
+    }
+
+    .select-wrapper {
+        position: relative;
+    }
+
+    .select-dropdown {
+        appearance: none;
+        padding-right: 35px;
+    }
+
+    .dropdown-arrow {
+        position: absolute;
+        right: 12px;
+        top: 50%;
+        transform: translateY(-50%);
+        pointer-events: none;
+        color: #777;
+        font-size: 12px;
+    }
+
+    .checkbox-wrapper {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .checkbox-wrapper input[type="checkbox"] {
+        width: auto;
+        margin: 0;
+    }
+
+    .form-actions {
+        margin-top: 15px;
+    }
+
+    .divider {
+        height: 1px;
+        background: #e0e0e0;
+        margin: 25px 0;
+    }
+
+    .schedules-list-section h3 {
+        font-size: 18px;
+        color: #234060;
+        margin: 0 0 15px 0;
+        font-weight: 600;
+    }
+
+    .empty-schedules {
+        text-align: center;
+        padding: 30px;
+        color: #999;
+    }
+
+    .schedules-table {
+        overflow-x: auto;
+    }
+
+    .schedule-list-table {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+    .schedule-list-table thead {
+        background: #f8f9fa;
+    }
+
+    .schedule-list-table th {
+        padding: 12px;
+        text-align: left;
+        font-weight: 600;
+        font-size: 13px;
+        color: #333;
+        border-bottom: 2px solid #e0e0e0;
+    }
+
+    .schedule-list-table td {
+        padding: 12px;
+        border-bottom: 1px solid #f0f0f0;
+        color: #333;
+    }
+
+    .schedule-list-table tbody tr:hover {
+        background: #f8f9fa;
+    }
+
+    .status-badge {
+        padding: 0;
+        border-radius: 0;
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        background: transparent;
+        color: inherit;
+    }
+
+    .status-available {
+        color: #2e7d32;
+    }
+
+    .status-unavailable {
+        color: #c62828;
+    }
+
+    .btn-small {
+        padding: 6px 12px;
+        font-size: 12px;
+        border-radius: 4px;
+        border: none;
+        cursor: pointer;
+        font-weight: 600;
+        transition: all 0.2s;
+    }
+
+    .btn-small.btn-danger {
+        background: #e74c3c;
+        color: white;
+    }
+
+    .btn-small.btn-danger:hover {
+        background: #c0392b;
+    }
+
+    .general-error-message {
+        background: #ffeaea;
+        color: #e74c3c;
+        padding: 12px;
+        border-radius: 8px;
+        margin-bottom: 15px;
+        font-size: 14px;
+        font-weight: 500;
+    }
+</style>

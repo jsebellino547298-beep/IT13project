@@ -1,0 +1,2794 @@
+﻿@page "/members"
+@layout MainLayout
+@using System.Diagnostics
+@using System.Linq
+@using System.Collections.Generic
+@using System.Threading.Tasks
+@inject IJSRuntime JSRuntime
+@inject AppDbContext Context
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject IMemberService MemberService
+@inject IToastService ToastService
+@using project.Data
+@using project.Models
+@using project.Services
+@using Microsoft.EntityFrameworkCore
+@using MemberPromo = project.Models.MemberPromo
+@using PaymentModel = project.Models.Payment
+
+<div class="members-container">
+    <!-- Loading Indicator -->
+    @if (isLoading)
+    {
+        <div class="loading-overlay">
+            <div class="loading-spinner">Loading members...</div>
+        </div>
+    }
+
+    <!-- Page Header -->
+    <div class="page-header">
+        <h1 class="page-title">Manage Members</h1>
+    </div>
+
+    <!-- Members Data Table -->
+    <div class="table-container">
+        <div class="table-toolbar">
+            <span class="table-title">Active Members</span>
+            <input type="text"
+                   class="search-bar"
+                   placeholder="Search Active members..."
+                   @bind="searchQuery"
+                   @bind:event="oninput"
+                   @onkeyup="HandleSearch" />
+        </div>
+        <table class="members-table">
+            <thead>
+                <tr>
+                    <th>NAME</th>
+                    <th>CONTACT NUMBER</th>
+                    <th>EMAIL</th>
+                    <th>JOIN DATE</th>
+                    <th>EXPIRATION DATE</th>
+                    <th>PAYMENT METHOD</th>
+                    <th>TRAINER</th>
+                    <th>ACTIONS</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (filteredMembers == null || !filteredMembers.Any())
+                {
+                    <tr>
+                        <td colspan="8" class="no-data">
+                            <div class="no-data-content">
+                                <span class="no-data-icon">👥</span>
+                                <p>No members found</p>
+                                <p class="no-data-sub">Add your first member to get started</p>
+                            </div>
+                        </td>
+                    </tr>
+                }
+                else
+                {
+                    @foreach (var member in filteredMembers)
+                    {
+                        <tr>
+                            <td>
+                                <div class="member-info">
+                                    <div class="member-avatar">@GetInitials(member.FirstName, member.LastName)</div>
+                                    <span>@member.FirstName @member.LastName</span>
+                                </div>
+                            </td>
+                            <td>@member.ContactNumber</td>
+                            <td>@member.Email</td>
+                            <td>@member.JoinDate.ToString("MM/dd/yyyy")</td>
+                            <td>
+                                @if (member.ExpirationDate.HasValue)
+                                {
+                                    <span class="@GetExpirationClass(member.ExpirationDate.Value)">
+                                        @member.ExpirationDate.Value.ToString("MM/dd/yyyy")
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">N/A</span>
+                                }
+                            </td>
+                            <td>
+                                @{
+                                    var latestPayment = member.Payments?.OrderByDescending(p => p.PaymentDate).FirstOrDefault();
+                                    var paymentMethod = latestPayment?.PaymentType ?? "N/A";
+                                }
+                                <span class="payment-method-text">@paymentMethod</span>
+                            </td>
+                            <td>
+                                @if (member.TrainerID.HasValue && member.Trainer != null)
+                                {
+                                    <div class="trainer-info">
+                                        <span class="trainer-name">@member.Trainer.FullName</span>
+                                        <span class="trainer-specialty">@member.Trainer.Specialty</span>
+                                        @if (member.TrainerSchedule != null)
+                                        {
+                                            <span class="trainer-schedule">@member.TrainerSchedule.DisplayText</span>
+                                        }
+                                    </div>
+                                }
+                                else
+                                {
+                                    <span class="no-trainer">No trainer assigned</span>
+                                }
+                            </td>
+                            <td>
+                                <div class="action-buttons">
+                                    <button class="action-btn edit-btn" @onclick="() => EditMember(member)" title="Edit">
+                                        <img src="/Newedit_icon.svg" class="action-icon" alt="Edit" />
+                                    </button>
+                                    <button class="action-btn archive-btn" @onclick="() => ShowArchiveConfirmation(member)" title="Archive">
+                                        <img src="/archived_icon.svg" class="action-icon" alt="Archive" />
+                                    </button>
+                                    <button class="action-btn qr-btn" @onclick="() => ShowQrCode(member)" title="QR Code">
+                                        <img src="/QR_icon.svg" class="action-icon" alt="QR Code" />
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Expired/Inactive Members Section -->
+    @if (expiredInactiveMembers != null && expiredInactiveMembers.Any())
+    {
+        <div class="expired-section">
+            <div class="section-header">
+            </div>
+            <div class="table-container">
+                <div class="table-toolbar">
+                    <span class="table-title">Expired / Inactive Members</span>
+                    <input type="text"
+                           class="search-bar"
+                           placeholder="Search expired/inactive members..."
+                           @bind="expiredSearchQuery"
+                           @bind:event="oninput"
+                           @onkeyup="FilterExpiredMembers" />
+                </div>
+                <table class="members-table expired-table">
+                    <thead>
+                        <tr>
+                            <th>NAME</th>
+                            <th>CONTACT NUMBER</th>
+                            <th>EMAIL</th>
+                            <th>EXPIRED DATE</th>
+                            <th>LAST MEMBERSHIP</th>
+                            <th>ACTIONS</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var member in expiredInactiveMembers)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="member-info">
+                                        <div class="member-avatar">@GetInitials(member.FirstName, member.LastName)</div>
+                                        <span>@member.FirstName @member.LastName</span>
+                                    </div>
+                                </td>
+                                <td>@member.ContactNumber</td>
+                                <td>@member.Email</td>
+                                <td>
+                                    @if (member.ExpirationDate.HasValue)
+                                    {
+                                        <span class="expiration-expired">
+                                            @member.ExpirationDate.Value.ToString("MM/dd/yyyy")
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">N/A</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (member.MembershipType != null)
+                                    {
+                                        <span>@member.MembershipType.TypeName</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">N/A</span>
+                                    }
+                                </td>
+                                <td>
+                                    <button class="renew-btn" @onclick="() => OpenRenewModal(member)" title="Renew Membership">
+                                        Renew
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+
+    <!-- Renew Membership Modal -->
+    @if (showRenewModal)
+    {
+        <div class="modal-overlay" @onclick="CloseRenewModal">
+            <div class="modal-content" @onclick:stopPropagation="true">
+                <div class="modal-header">
+                    <h2>Renew Membership - @(memberToRenew?.FirstName) @(memberToRenew?.LastName)</h2>
+                    <button class="close-btn" @onclick="CloseRenewModal">×</button>
+                </div>
+
+                <div class="modal-body">
+                    @if (!string.IsNullOrWhiteSpace(renewError))
+                    {
+                        <div class="general-error">
+                            ⚠️ @renewError
+                        </div>
+                    }
+
+                    <div class="form-section">
+                        <h4>Renewal Details</h4>
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label class="required">New Membership Type</label>
+                                <div class="select-wrapper">
+                                    <select class="form-control select-dropdown @(HasRenewError("MembershipTypeID") ? "error" : "")" 
+                                            @bind="renewMembershipTypeId" 
+                                            @bind:after="OnRenewMembershipTypeChanged">
+                                        <option value="0">Select membership type</option>
+                                        @foreach (var type in availableMembershipTypes)
+                                        {
+                                            <option value="@type.MembershipTypeID">@type.TypeName - ₱@type.Price.ToString("N2") (@type.DurationInDays days)</option>
+                                        }
+                                    </select>
+                                    <span class="dropdown-arrow">▼</span>
+                                </div>
+                                @if (HasRenewError("MembershipTypeID"))
+                                {
+                                    <div class="field-error">Membership type is required</div>
+                                }
+                            </div>
+                            <div class="form-group">
+                                <label class="required">Payment Method</label>
+                                <div class="select-wrapper">
+                                    <select class="form-control select-dropdown @(HasRenewError("PaymentMethod") ? "error" : "")" @bind="renewPaymentMethod">
+                                        <option value="Cash">Cash</option>
+                                        <option value="Ewallet">Ewallet</option>
+                                    </select>
+                                    <span class="dropdown-arrow">▼</span>
+                                </div>
+                                @if (HasRenewError("PaymentMethod"))
+                                {
+                                    <div class="field-error">Payment method is required</div>
+                                }
+                            </div>
+                            <div class="form-group">
+                                <label>Assign Trainer (Optional)</label>
+                                <div class="select-wrapper">
+                                    <select class="form-control select-dropdown @(HasRenewError("TrainerID") ? "error" : "")"
+                                            @bind="renewTrainerId"
+                                            @bind:after="OnRenewTrainerChanged">
+                                        <option value="">Select a trainer (optional)</option>
+                                        @foreach (var trainer in availableRenewTrainers)
+                                        {
+                                            <option value="@trainer.TrainerID">@trainer.FullName - @trainer.Specialty</option>
+                                        }
+                                    </select>
+                                    <span class="dropdown-arrow">▼</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Preferred Schedule</label>
+                            @if (renewTrainerId.HasValue && visibleRenewTrainerSchedules.Any())
+                            {
+                                <div class="select-wrapper">
+                                    <select class="form-control select-dropdown @(HasRenewError("TrainerScheduleID") ? "error" : "")"
+                                            @bind="renewTrainerScheduleId"
+                                            @bind:after="OnRenewTrainerScheduleChanged">
+                                        <option value="">Select schedule</option>
+                                        @foreach (var schedule in visibleRenewTrainerSchedules)
+                                        {
+                                            <option value="@schedule.TrainerScheduleID">@schedule.DisplayText</option>
+                                        }
+                                    </select>
+                                    <span class="dropdown-arrow">▼</span>
+                                </div>
+                                @if (HasRenewError("TrainerScheduleID"))
+                                {
+                                    <div class="field-error">Please select a schedule for the trainer.</div>
+                                }
+                            }
+                            else if (renewTrainerId.HasValue)
+                            {
+                                <div class="info-box">
+                                    <span class="info-icon">ℹ️</span>
+                                    <div class="info-content">
+                                        <strong>No schedule available</strong>
+                                        <p>This trainer has no available schedules yet.</p>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+
+                        <div class="form-group">
+                            <label>Promotion (Optional)</label>
+                            <div class="select-wrapper">
+                                <select class="form-control select-dropdown" @bind="renewPromotionId" @bind:after="OnRenewPromotionChanged">
+                                    <option value="0">No promotion</option>
+                                    @if (activePromotions != null && activePromotions.Any())
+                                    {
+                                        @foreach (var promo in activePromotions)
+                                        {
+                                            <option value="@promo.PromoID">@promo.PromoName - @promo.DiscountRate.ToString("F0")% off</option>
+                                        }
+                                    }
+                                </select>
+                                <span class="dropdown-arrow">▼</span>
+                            </div>
+                            @if (selectedRenewPromotion != null)
+                            {
+                                <small class="promo-description">@selectedRenewPromotion.Description</small>
+                            }
+                            @if (activePromotions != null && !activePromotions.Any())
+                            {
+                                <small class="promo-description" style="color: #999;">No active promotions available</small>
+                            }
+                        </div>
+
+                        @if (renewMembershipType != null)
+                        {
+                            <div class="price-breakdown">
+                                <div class="price-row">
+                                    <span>Membership Price:</span>
+                                    <span class="price-original">₱@(renewMembershipType.Price.ToString("N2"))</span>
+                                </div>
+                                @if (selectedRenewPromotion != null && renewDiscountAmount > 0)
+                                {
+                                    <div class="price-row discount-row">
+                                        <span>Discount (@selectedRenewPromotion.DiscountRate.ToString("F0")%):</span>
+                                        <span class="price-discount">-₱@(renewDiscountAmount.ToString("N2"))</span>
+                                    </div>
+                                }
+                                <div class="price-row total-row">
+                                    <span><strong>Amount to Pay:</strong></span>
+                                    <span class="price-final"><strong>₱@(renewFinalPrice.ToString("N2"))</strong></span>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button class="btn btn-cancel" @onclick="CloseRenewModal">Cancel</button>
+                    <button class="btn btn-primary" disabled="@isRenewing" @onclick="RenewMembershipAsync">
+                        @(isRenewing ? "Processing..." : "Renew Membership")
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Add/Edit Member Modal -->
+    @if (showModal)
+    {
+        <div class="modal-overlay" @onclick="CloseModal">
+            <div class="modal-content" @onclick:stopPropagation="true">
+                <div class="modal-header">
+                    <h2>@(isEditMode ? "Edit Member" : "Add New Member")</h2>
+                    <button class="close-btn" @onclick="CloseModal">×</button>
+                </div>
+
+                <div class="modal-body">
+                    <!-- Validation Error Message -->
+                    @if (showValidationError)
+                    {
+                        <div class="validation-error">
+                            ⚠️ Please fill in all required fields marked with *
+                        </div>
+                    }
+
+                    <!-- Name Fields -->
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="required">First Name</label>
+                            <input type="text" class="form-control @(HasError("FirstName") ? "error" : "")" @bind="currentMember.FirstName" placeholder="Enter first name" />
+                            @if (HasError("FirstName"))
+                            {
+                                <div class="field-error">First name is required</div>
+                            }
+                        </div>
+                        <div class="form-group">
+                            <label>Middle Initial</label>
+                            <input type="text" class="form-control" @bind="currentMember.MiddleInitial" placeholder="Enter middle initial" maxlength="10" />
+                        </div>
+                        <div class="form-group">
+                            <label class="required">Last Name</label>
+                            <input type="text" class="form-control @(HasError("LastName") ? "error" : "")" @bind="currentMember.LastName" placeholder="Enter last name" />
+                            @if (HasError("LastName"))
+                            {
+                                <div class="field-error">Last name is required</div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="divider"></div>
+
+                    <!-- Contact Information -->
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="required">Contact Number</label>
+                            <input type="text"
+                                   class="form-control @(HasError("ContactNumber") ? "error" : "")"
+                                   @bind-value="ContactNumberInput"
+                                   @bind-value:event="oninput"
+                                   inputmode="numeric"
+                                   pattern="[0-9]*"
+                                   maxlength="11"
+                                   placeholder="09XXXXXXXXX" />
+                            @if (HasError("ContactNumber"))
+                            {
+                                <div class="field-error">Contact number is required (11 digits)</div>
+                            }
+                        </div>
+                        <div class="form-group">
+                            <label class="required">Email</label>
+                            <input type="email" class="form-control @(HasError("Email") ? "error" : "")" @bind="currentMember.Email" placeholder="Enter email address" />
+                            @if (HasError("Email"))
+                            {
+                                <div class="field-error">Email is required</div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="required">Address</label>
+                        <textarea class="form-control address-textarea @(HasError("Address") ? "error" : "")" @bind="currentMember.Address" placeholder="Enter full address" rows="3"></textarea>
+                        @if (HasError("Address"))
+                        {
+                            <div class="field-error">Address is required</div>
+                        }
+                    </div>
+
+                    <div class="divider"></div>
+
+                    <!-- Membership Details -->
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="required">Join Date</label>
+                            <input type="date" class="form-control @(HasError("JoinDate") ? "error" : "")" @bind="currentMember.JoinDate" @bind:after="OnJoinDateChanged" format="yyyy-MM-dd" />
+                            @if (HasError("JoinDate"))
+                            {
+                                <div class="field-error">Join date is required</div>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Membership Type -->
+                    <div class="form-group">
+                        <label class="required">Membership Type</label>
+                        <div class="select-wrapper">
+                            <select class="form-control select-dropdown @(HasError("MembershipTypeID") ? "error" : "")" @bind="currentMember.MembershipTypeID" @bind:after="OnMembershipTypeChanged">
+                                <option value="0">Select membership type</option>
+                                @foreach (var membershipType in availableMembershipTypes)
+                                {
+                                    <option value="@membershipType.MembershipTypeID">@membershipType.TypeName - ₱@membershipType.Price.ToString("N2") (@membershipType.DurationInDays days)</option>
+                                }
+                            </select>
+                            <span class="dropdown-arrow">▼</span>
+                        </div>
+                        @if (HasError("MembershipTypeID"))
+                        {
+                            <div class="field-error">Membership type is required</div>
+                        }
+                        @if (currentMember.MembershipTypeID > 0 && currentMember.JoinDate != DateTime.MinValue && currentMember.ExpirationDate.HasValue)
+                        {
+                            <div class="expiration-preview">
+                                <small style="color: #5cb85c; font-weight: 500;">📅 Expiration: @currentMember.ExpirationDate.Value.ToString("MM/dd/yyyy")</small>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Trainer Assignment -->
+                    <div class="form-group">    
+                        <label>Assign Trainer (Optional)</label>
+                        <div class="select-wrapper">
+                            <select class="form-control select-dropdown" 
+                                    @bind="currentMember.TrainerID"
+                                    @bind:after="OnTrainerSelectionChanged">
+                                <option value="">Select a trainer (optional)</option>
+                                @foreach (var trainer in availableTrainers)
+                                {
+                                    <option value="@trainer.TrainerID">@trainer.FullName - @trainer.Specialty</option>
+                                }
+                            </select>
+                            <span class="dropdown-arrow">▼</span>
+                        </div>
+                    </div>
+
+                    @if (currentMember.TrainerID.HasValue)
+                    {
+                        <div class="form-group">
+                            <label class="required">Preferred Schedule</label>
+                            @if (visibleTrainerSchedules.Any())
+                            {
+                                <div class="select-wrapper">
+                                    <select class="form-control select-dropdown @(HasError("TrainerScheduleID") ? "error" : "")"
+                                            @bind="selectedTrainerScheduleId"
+                                            @bind:after="OnTrainerScheduleChanged">
+                                        <option value="0">Select schedule</option>
+                                        @foreach (var schedule in visibleTrainerSchedules)
+                                        {
+                                            <option value="@schedule.TrainerScheduleID">@schedule.DisplayText</option>
+                                        }
+                                    </select>
+                                    <span class="dropdown-arrow">▼</span>
+                                </div>
+                                @if (HasError("TrainerScheduleID"))
+                                {
+                                    <div class="field-error">Please select a schedule for the trainer.</div>
+                                }
+                            }
+                            else
+                            {
+                                <div class="info-box">
+                                    <span class="info-icon">ℹ️</span>
+                                    <div class="info-content">
+                                        <strong>No schedule available</strong>
+                                        <p>This trainer has no available schedules yet.</p>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <!-- QR Code Generation Section -->
+                    @if (currentMember.MemberID > 0 && qrCodeImage != null)
+                    {
+                        <div class="divider"></div>
+                        <div class="qr-code-section">
+                            <h4>Member QR Code</h4>
+                            <div class="qr-code-container">
+                                <div class="qr-code-display">
+                                    <div class="qr-header">
+                                        <strong>@currentMember.FirstName @currentMember.LastName</strong>
+                                    </div>
+                                    <div class="qr-image-container">
+                                        <img src="data:image/png;base64,@Convert.ToBase64String(qrCodeImage)"
+                                             alt="QR Code"
+                                             class="qr-image" />
+                                    </div>
+                                    <div class="qr-instructions">
+                                        <small> Scan this code for attendance tracking</small>
+                                    </div>
+                                    <div class="qr-actions">
+                                        <button class="btn btn-outline-primary btn-sm" @onclick="PrintQrCode">
+                                             Print
+                                        </button>
+                                        <button class="btn btn-outline-secondary btn-sm" @onclick="DownloadQrCode">
+                                             Download
+                                        </button>
+                                        <button class="btn btn-outline-info btn-sm" @onclick="GenerateNewQrCode">
+                                             Regenerate
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="modal-footer">
+                    <button class="btn btn-cancel" @onclick="CloseModal">Cancel</button>
+                    <button class="btn btn-save" @onclick="SaveMember">
+                        @(isEditMode ? "Update" : "Add") Member
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Archive Confirmation Modal -->
+    @if (showArchiveConfirmation)
+    {
+        <div class="modal-overlay" @onclick="CloseArchiveConfirmation">
+            <div class="modal-content confirmation-modal" @onclick:stopPropagation="true">
+    <div class="modal-header">
+        <h2>Archive Member</h2>
+        <button class="close-btn" @onclick="CloseArchiveConfirmation">×</button>
+    </div>
+
+    <div class="modal-body">
+        <div class="confirmation-content text-only">
+            <h3>Archive Member</h3>
+            <p>You are about to archive <strong>@selectedMember?.FirstName @selectedMember?.LastName</strong>.</p>
+            <p class="confirmation-warning">This will remove the member from the active list. Continue?</p>
+        </div>
+    </div>
+
+                <div class="modal-footer">
+                    <button class="btn btn-cancel" @onclick="CloseArchiveConfirmation">Cancel</button>
+                    <button class="btn btn-danger" @onclick="ConfirmArchive">Yes, Archive Member</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- QR Code Display Modal -->
+    @if (showQrModal)
+    {
+        <div class="modal-overlay" @onclick="CloseQrModal">
+            <div class="modal-content qr-modal" @onclick:stopPropagation="true">
+                <div class="modal-header">
+                    <h2>Member QR Code</h2>
+                    <button class="close-btn" @onclick="CloseQrModal">×</button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="qr-code-display-full">
+                        <div class="qr-header-full">
+                            <h4>@selectedMember?.FirstName @selectedMember?.LastName</h4>
+                        </div>
+                        <div class="qr-image-container-full">
+                            @if (selectedMemberQrImage != null)
+                            {
+                                <img src="data:image/png;base64,@Convert.ToBase64String(selectedMemberQrImage)"
+                                     alt="QR Code"
+                                     class="qr-image-full" />
+                            }
+                            else
+                            {
+                                <div class="qr-loading">Generating QR Code...</div>
+                            }
+                        </div>
+                        <div class="qr-instructions-full">
+                            <p> Show this code at the gym for quick check-in</p>
+                        </div>
+                        <div class="qr-actions-full">
+                            <button class="btn btn-primary" @onclick="PrintQrCode">
+                                 Print QR Code
+                            </button>
+                            <button class="btn btn-secondary" @onclick="DownloadQrCode">
+                                 Download QR Code
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+<style>
+     .members-container {
+         padding: 30px;
+         background: #ffffff;
+         min-height: 100vh;
+     }
+
+     .loading-overlay {
+         position: fixed;
+         top: 0;
+         left: 0;
+         width: 100%;
+         height: 100%;
+         background: rgba(255, 255, 255, 0.8);
+         display: flex;
+         justify-content: center;
+         align-items: center;
+         z-index: 9999;
+     }
+
+     .loading-spinner {
+         padding: 20px;
+         background: white;
+         border-radius: 8px;
+         box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+         font-weight: 600;
+     }
+
+     .page-header {
+         background: white;
+         padding: 25px 30px;
+         display: flex;
+         justify-content: space-between;
+         align-items: center;
+         margin: 0 0 30px 0;
+         border-radius: 10px;
+         box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+     }
+
+     .page-title {
+         font-size: 24px;
+         font-weight: 600;
+         margin: 0;
+         color: #333;
+     }
+
+     .header-actions {
+         display: flex;
+         gap: 15px;
+         align-items: center;
+     }
+
+     .search-bar {
+         padding: 10px 15px;
+         border: 1px solid #ddd;
+         border-radius: 6px;
+         width: 250px;
+         font-size: 14px;
+         transition: all 0.3s;
+     }
+
+         .search-bar:focus {
+             outline: none;
+             border-color: #5cb85c;
+             box-shadow: 0 0 0 3px rgba(92, 184, 92, 0.1);
+         }
+
+     .add-member-btn {
+         background: #5cb85c;
+         color: white;
+         border: none;
+         padding: 10px 20px;
+         border-radius: 6px;
+         font-size: 14px;
+         font-weight: 600;
+         cursor: pointer;
+         transition: all 0.3s;
+     }
+
+         .add-member-btn:hover {
+             background: #4cae4c;
+             transform: translateY(-1px);
+             box-shadow: 0 4px 12px rgba(92, 184, 92, 0.3);
+         }
+
+     .table-container {
+         margin: 0;
+         background: white;
+         border-radius: 10px;
+         box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+         overflow-x: auto;
+         overflow-y: auto;
+         max-height: calc(100vh - 250px);
+         position: relative;
+     }
+
+     .table-toolbar {
+         display: flex;
+         align-items: center;
+         padding: 12px 16px 8px 16px;
+         margin-bottom: 4px;
+     }
+
+     .table-toolbar .search-bar {
+         margin-left: auto; /* push search to the right */
+     }
+
+     .table-title {
+         font-size: 16px;
+         font-weight: 600;
+         color: #234060;
+     }
+
+     .payment-method-text {
+         color: #333;
+         font-size: 14px;
+     }
+
+     .members-table {
+         width: 100%;
+         border-collapse: collapse;
+     }
+
+         .members-table thead {
+             background: #234060;
+             color: white;
+             position: sticky;
+             top: 0;
+             z-index: 10;
+         }
+
+         .members-table th {
+             padding: 12px 16px;
+             text-align: left;
+             font-weight: 600;
+             font-size: 14px;
+             text-transform: uppercase;
+             letter-spacing: 0.5px;
+             border-bottom: 2px solid #1a3450;
+         }
+
+         .members-table td {
+             padding: 12px 16px;
+             border-bottom: 1px solid #f0f0f0;
+             color: #333;
+             vertical-align: middle;
+         }
+
+         .members-table tbody tr {
+             transition: background 0.2s;
+         }
+
+             .members-table tbody tr:hover {
+                 background: #f8f9fa;
+             }
+
+     .member-info {
+         display: flex;
+         align-items: center;
+         gap: 10px;
+     }
+
+        .member-info span {
+            font-weight: 600;
+            color: #1f2b3d;
+            white-space: nowrap;
+            display: inline-flex;
+            align-items: center;
+     }
+
+     .member-avatar {
+         width: 36px;
+         height: 36px;
+         border-radius: 50%;
+         background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+         color: white;
+         display: flex;
+         align-items: center;
+         justify-content: center;
+         font-weight: bold;
+         font-size: 14px;
+         flex-shrink: 0;
+     }
+
+     .address-cell {
+         max-width: 250px;
+         word-wrap: break-word;
+     }
+
+     .status-badge {
+         padding: 0;
+         border-radius: 0;
+         font-size: 14px;
+         font-weight: 600;
+         background: transparent !important;
+         border: none !important;
+     }
+
+     .status-active {
+         background: transparent !important;
+         color: #333 !important;
+     }
+
+     .status-inactive {
+         background: transparent !important;
+         color: #333 !important;
+     }
+
+     .status-suspended {
+         background: transparent !important;
+         color: #333 !important;
+     }
+
+     .trainer-info {
+         display: flex;
+         flex-direction: column;
+         gap: 2px;
+     }
+
+     .trainer-name {
+         font-weight: 600;
+         color: #333;
+         font-size: 13px;
+     }
+
+     .trainer-specialty {
+         font-size: 11px;
+         color: #666;
+         background: #f8f9fa;
+         padding: 2px 6px;
+         border-radius: 10px;
+         display: inline-block;
+     }
+
+    .trainer-schedule {
+        font-size: 11px;
+        color: #2d5bd1;
+     }
+
+     .no-trainer {
+         color: #999;
+         font-style: italic;
+         font-size: 13px;
+     }
+
+     .action-buttons {
+         display: flex;
+         gap: 8px;
+     }
+
+     .action-btn {
+        background: transparent !important;
+        border: none !important;
+         cursor: pointer;
+        padding: 0;
+        transition: transform 0.15s ease;
+         display: flex;
+         align-items: center;
+         justify-content: center;
+        box-shadow: none !important;
+     }
+
+        .action-btn:hover {
+             transform: scale(1.1);
+            background: transparent !important;
+             }
+
+        .action-btn:focus {
+            background: transparent !important;
+            outline: none;
+     }
+
+        .action-btn:active {
+            background: transparent !important;
+        }
+
+    .action-icon {
+        width: 20px;
+        height: 20px;
+        transition: filter 0.15s ease;
+         }
+
+        .action-btn:hover .action-icon {
+            filter: brightness(1.15);
+             }
+
+    .edit-btn,
+    .archive-btn,
+     .qr-btn {
+        background: transparent !important;
+             }
+
+     .no-data {
+         text-align: center;
+         padding: 60px 20px;
+     }
+
+     .no-data-content {
+         color: #999;
+     }
+
+     .no-data-icon {
+         font-size: 64px;
+         display: block;
+         margin-bottom: 16px;
+     }
+
+     .no-data-content p {
+         margin: 8px 0;
+         font-size: 16px;
+     }
+
+     .no-data-sub {
+         font-size: 14px;
+         color: #bbb;
+     }
+
+     .modal-overlay {
+         position: fixed;
+         top: 0;
+         left: 0;
+         right: 0;
+         bottom: 0;
+         background: rgba(0, 0, 0, 0.5);
+         display: flex;
+         justify-content: center;
+         align-items: center;
+         z-index: 1000;
+         padding: 20px;
+         box-sizing: border-box;
+     }
+
+     .modal-content {
+         background: white;
+         border-radius: 12px;
+         width: 95%;
+         max-width: 900px;
+         max-height: 90vh;
+         overflow-y: auto;
+         box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+         display: flex;
+         flex-direction: column;
+     }
+
+     .modal-header {
+         padding: 20px 24px;
+         border-bottom: 1px solid #eee;
+         display: flex;
+         justify-content: space-between;
+         align-items: center;
+         flex-shrink: 0;
+     }
+
+         .modal-header h2 {
+             margin: 0;
+             font-size: 22px;
+             color: #333;
+         }
+
+     .close-btn {
+         background: transparent;
+         border: none;
+         font-size: 32px;
+         color: #999;
+         cursor: pointer;
+         line-height: 1;
+         padding: 0;
+         width: 32px;
+         height: 32px;
+         transition: color 0.2s;
+     }
+
+         .close-btn:hover {
+             color: #333;
+         }
+
+     .modal-body {
+         padding: 24px;
+         overflow-y: auto;
+         flex: 1;
+         max-height: calc(90vh - 140px);
+     }
+
+     .validation-error {
+         background: #ffeaa7;
+         border: 1px solid #fdcb6e;
+         border-radius: 8px;
+         padding: 12px 16px;
+         margin-bottom: 20px;
+         color: #e17055;
+         font-weight: 600;
+         font-size: 14px;
+         display: flex;
+         align-items: center;
+         gap: 8px;
+         flex-shrink: 0;
+     }
+
+     .form-group {
+         margin-bottom: 20px;
+     }
+
+         .form-group label {
+             display: block;
+             margin-bottom: 8px;
+             font-weight: 600;
+             color: #333;
+             font-size: 14px;
+         }
+
+     .form-control {
+         width: 100%;
+         padding: 12px;
+         border: 1px solid #ddd;
+         border-radius: 8px;
+         font-size: 15px;
+         transition: all 0.3s;
+         box-sizing: border-box;
+     }
+
+         .form-control:focus {
+             outline: none;
+             border-color: #5cb85c;
+             box-shadow: 0 0 0 3px rgba(92, 184, 92, 0.1);
+         }
+
+         .form-control.error {
+             border-color: #e74c3c;
+             box-shadow: 0 0 0 3px rgba(231, 76, 60, 0.1);
+         }
+
+     .field-error {
+         color: #e74c3c;
+         font-size: 12px;
+         margin-top: 5px;
+         font-weight: 500;
+         display: flex;
+         align-items: center;
+         gap: 4px;
+     }
+
+         .field-error::before {
+             content: "⚠";
+         }
+
+     /* Expiration Date Styling */
+     .expiration-expired {
+         color: #e74c3c;
+         font-weight: 600;
+     }
+
+     .expiration-warning {
+         color: #f39c12;
+         font-weight: 600;
+     }
+
+     .expiration-approaching {
+         color: #f1c40f;
+         font-weight: 500;
+     }
+
+     .expiration-valid {
+        color: #f39c12;
+     }
+
+     .expiration-preview {
+         margin-top: 8px;
+         padding: 6px 10px;
+         background: #f0f9ff;
+         border-radius: 6px;
+         border-left: 3px solid #5cb85c;
+     }
+
+     /* Status Badge Styling */
+     .status-badge {
+         display: inline-block;
+         padding: 4px 12px;
+         border-radius: 12px;
+         font-size: 12px;
+         font-weight: 600;
+         text-transform: uppercase;
+         letter-spacing: 0.5px;
+     }
+
+     .status-active {
+         background: #d4edda;
+         color: #155724;
+     }
+
+     .status-expired {
+         background: #f8d7da;
+         color: #721c24;
+     }
+
+     .status-inactive {
+         background: #e2e3e5;
+         color: #383d41;
+     }
+
+     .status-suspended {
+         background: #fff3cd;
+         color: #856404;
+     }
+
+     .address-textarea {
+         resize: vertical;
+         min-height: 80px;
+         font-family: inherit;
+     }
+
+     .select-wrapper {
+         position: relative;
+         display: inline-block;
+         width: 100%;
+     }
+
+     .select-dropdown {
+         appearance: none;
+         -webkit-appearance: none;
+         -moz-appearance: none;
+         padding-right: 40px;
+         background: white;
+         cursor: pointer;
+         width: 100%;
+         padding: 12px;
+         border: 1px solid #ddd;
+         border-radius: 8px;
+         font-size: 15px;
+         transition: all 0.3s;
+         box-sizing: border-box;
+     }
+
+     .dropdown-arrow {
+         position: absolute;
+         right: 15px;
+         top: 50%;
+         transform: translateY(-50%);
+         pointer-events: none;
+         color: #666;
+         font-size: 12px;
+         transition: all 0.2s;
+     }
+
+     .select-dropdown:focus + .dropdown-arrow {
+         color: #5cb85c;
+         transform: translateY(-50%) rotate(180deg);
+     }
+
+     .modal-footer {
+         padding: 16px 24px;
+         border-top: 1px solid #eee;
+         display: flex;
+         justify-content: flex-end;
+         gap: 12px;
+         flex-shrink: 0;
+     }
+
+     .btn {
+         padding: 10px 20px;
+         border: none;
+         border-radius: 8px;
+         font-size: 15px;
+         font-weight: 600;
+         cursor: pointer;
+         transition: all 0.3s;
+     }
+
+     .btn-cancel {
+         background: #f5f5f5;
+         color: #666;
+     }
+
+         .btn-cancel:hover {
+             background: #e0e0e0;
+         }
+
+     .btn-save,
+     .btn-primary {
+         background: #5cb85c;
+         color: white;
+     }
+
+         .btn-save:hover,
+         .btn-primary:hover:not([disabled]) {
+             background: #4cae4c;
+             transform: translateY(-1px);
+             box-shadow: 0 4px 12px rgba(92, 184, 92, 0.3);
+         }
+
+         .btn-primary[disabled] {
+             opacity: 0.7;
+             cursor: not-allowed;
+         }
+
+     .form-row {
+         display: flex;
+         gap: 15px;
+     }
+
+         .form-row .form-group {
+             flex: 1;
+         }
+
+     .required::after {
+         content: " *";
+         color: #e74c3c;
+     }
+
+     .divider {
+         height: 1px;
+         background-color: #eee;
+         margin: 20px 0;
+         border: none;
+     }
+
+     .confirmation-modal {
+         max-width: 500px;
+     }
+
+     .confirmation-content {
+         text-align: center;
+         padding: 10px 0;
+     }
+
+     .confirmation-icon {
+         font-size: 64px;
+         margin-bottom: 20px;
+     }
+
+     .confirmation-content h3 {
+         margin: 0 0 15px 0;
+         color: #333;
+         font-size: 24px;
+     }
+
+     .confirmation-content p {
+         margin: 10px 0;
+         color: #666;
+         line-height: 1.5;
+     }
+
+     .confirmation-warning {
+         color: #e74c3c !important;
+         font-weight: 600;
+         background: #ffeaa7;
+         padding: 10px;
+         border-radius: 8px;
+         margin-top: 15px !important;
+     }
+
+     .btn-danger {
+         background: #e74c3c;
+         color: white;
+     }
+
+         .btn-danger:hover {
+             background: #c0392b;
+             transform: translateY(-1px);
+             box-shadow: 0 4px 12px rgba(231, 76, 60, 0.3);
+         }
+
+     /* QR Code Styles */
+     .qr-code-section {
+         margin-top: 20px;
+     }
+
+         .qr-code-section h4 {
+             margin-bottom: 15px;
+             color: #333;
+             font-size: 18px;
+         }
+
+     .qr-code-container {
+         background: #f8f9fa;
+         border-radius: 8px;
+         padding: 20px;
+         border: 1px solid #e9ecef;
+     }
+
+     .qr-code-display {
+         text-align: center;
+     }
+
+     .qr-header {
+         margin-bottom: 15px;
+     }
+
+         .qr-header strong {
+             display: block;
+             font-size: 16px;
+             color: #333;
+         }
+
+         .qr-header small {
+             color: #666;
+             font-size: 12px;
+         }
+
+     .qr-image-container {
+         margin: 15px 0;
+         text-align: center;
+     }
+
+     .qr-image {
+         width: 200px;
+         height: 200px;
+         border: 1px solid #ddd;
+         border-radius: 8px;
+         padding: 10px;
+         background: white;
+     }
+
+     .qr-instructions {
+         margin: 10px 0;
+         color: #666;
+     }
+
+     .qr-actions {
+         display: flex;
+         gap: 8px;
+         justify-content: center;
+         flex-wrap: wrap;
+     }
+
+     .btn-sm {
+         padding: 6px 12px;
+         font-size: 12px;
+     }
+
+     .btn-outline-primary {
+         background: transparent;
+         border: 1px solid #3498db;
+         color: #3498db;
+     }
+
+         .btn-outline-primary:hover {
+             background: #3498db;
+             color: white;
+         }
+
+     .btn-outline-secondary {
+         background: transparent;
+         border: 1px solid #95a5a6;
+         color: #95a5a6;
+     }
+
+         .btn-outline-secondary:hover {
+             background: #95a5a6;
+             color: white;
+         }
+
+     .btn-outline-info {
+         background: transparent;
+         border: 1px solid #17a2b8;
+         color: #17a2b8;
+     }
+
+         .btn-outline-info:hover {
+             background: #17a2b8;
+             color: white;
+         }
+
+     /* Expired/Inactive Members Section */
+     .expired-section {
+         margin-top: 40px;
+         padding-top: 30px;
+         border-top: 2px solid #e9ecef;
+     }
+
+     .section-header {
+         margin-bottom: 20px;
+     }
+
+     .section-title {
+         font-size: 20px;
+         font-weight: 600;
+         color: #234060;
+         margin: 0 0 5px 0;
+     }
+
+     .section-subtitle {
+         font-size: 14px;
+         color: #666;
+         margin: 0;
+     }
+
+    .expired-table {
+        margin-top: 0; /* align header gap with active members table */
+    }
+
+     .expired-table tbody tr {
+         background: #fff5f5;
+     }
+
+     .expired-table tbody tr:hover {
+         background: #ffeaea;
+     }
+
+     .expiration-expired {
+         color: #e74c3c;
+         font-weight: 600;
+     }
+
+     .renew-btn {
+         background: #FFA500;
+         color: white;
+         border: none;
+         padding: 8px 16px;
+         border-radius: 6px;
+         font-size: 13px;
+         font-weight: 600;
+         cursor: pointer;
+         transition: all 0.2s;
+     }
+
+     .renew-btn:hover {
+            background: #ff8c00;
+         transform: translateY(-1px);
+         box-shadow: 0 4px 12px rgba(255,165,0,0.3);
+     }
+
+     .renew-btn:active {
+         transform: translateY(0);
+     }
+
+     .price-breakdown {
+         background: #f8f9fa;
+         border: 1px solid #e9ecef;
+         border-radius: 8px;
+         padding: 15px;
+         margin-top: 15px;
+     }
+
+     .price-row {
+         display: flex;
+         justify-content: space-between;
+         align-items: center;
+         padding: 8px 0;
+         border-bottom: 1px solid #e9ecef;
+     }
+
+     .price-row:last-child {
+         border-bottom: none;
+         margin-top: 5px;
+         padding-top: 12px;
+         border-top: 2px solid #dee2e6;
+     }
+
+     .price-original {
+         color: #666;
+     }
+
+     .price-discount {
+         color: #28a745;
+         font-weight: 600;
+     }
+
+     .price-final {
+         color: #234060;
+         font-size: 1.1em;
+     }
+
+     .total-row {
+         font-size: 1.05em;
+     }
+
+     .promo-description {
+         display: block;
+         margin-top: 5px;
+         font-size: 12px;
+         color: #666;
+         font-style: italic;
+     }
+
+     .general-error {
+         background: #fff3cd;
+         border: 1px solid #ffeeba;
+         padding: 10px 14px;
+         border-radius: 8px;
+         color: #856404;
+         margin-bottom: 15px;
+     }
+
+    .info-box {
+        display: flex;
+        gap: 12px;
+        padding: 12px;
+        border: 1px dashed #cfd8dc;
+        border-radius: 8px;
+        background: #f8fbff;
+        color: #546e7a;
+    }
+
+    .info-icon {
+        font-size: 20px;
+        line-height: 1;
+    }
+
+    .info-content {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .info-content p {
+        margin: 0;
+        font-size: 13px;
+    }
+
+     /* QR Modal Styles */
+     .qr-modal {
+         max-width: 500px;
+     }
+
+     .qr-code-display-full {
+         text-align: center;
+         padding: 20px;
+     }
+
+     .qr-header-full h4 {
+         margin: 0 0 5px 0;
+         color: #333;
+     }
+
+     .qr-image-container-full {
+         margin: 20px 0;
+         text-align: center;
+     }
+
+     .qr-image-full {
+         width: 250px;
+         height: 250px;
+         border: 2px solid #3498db;
+         border-radius: 12px;
+         padding: 15px;
+         background: white;
+     }
+
+     .qr-loading {
+         padding: 40px;
+         color: #666;
+         font-style: italic;
+     }
+
+     .qr-instructions-full {
+         margin: 15px 0;
+         color: #666;
+     }
+
+     .qr-actions-full {
+         display: flex;
+         gap: 10px;
+         justify-content: center;
+         flex-wrap: wrap;
+     }
+
+     @@media (max-width: 768px) {
+         .action-buttons {
+             flex-direction: column;
+             gap: 4px;
+         }
+
+         .action-btn {
+             width: 32px;
+             height: 32px;
+         }
+
+         .action-icon {
+             width: 16px;
+             height: 16px;
+         }
+
+         .header-actions {
+             flex-direction: column;
+             gap: 10px;
+             align-items: flex-start;
+         }
+
+         .search-bar {
+             width: 100%;
+         }
+
+         .confirmation-modal {
+             max-width: 95%;
+         }
+
+         .confirmation-icon {
+             font-size: 48px;
+         }
+
+         .confirmation-content h3 {
+             font-size: 20px;
+         }
+
+         .qr-modal {
+             max-width: 95%;
+         }
+
+         .qr-actions-full {
+             flex-direction: column;
+         }
+     }
+</style>
+
+@code {
+    private string searchQuery = "";
+    private string expiredSearchQuery = "";
+    private bool showModal = false;
+    private bool isEditMode = false;
+    private bool showValidationError = false;
+    private bool isLoading = false;
+    private Member currentMember = new Member
+    {
+        MembershipTypeID = 0,
+        Status = "Active"
+    };
+    private List<Member> members = new List<Member>();
+    private List<Member> filteredMembers = new List<Member>();
+    private List<Member> expiredInactiveMembers = new List<Member>();
+    private List<string> validationErrors = new List<string>();
+    private bool showArchiveConfirmation = false;
+    private Member? selectedMember;
+    private List<Trainer> availableTrainers = new List<Trainer>();
+    private List<Trainer> availableRenewTrainers = new();
+    private List<TrainerSchedule> trainerSchedules = new();
+    private List<TrainerSchedule> visibleTrainerSchedules = new();
+    private List<TrainerSchedule> visibleRenewTrainerSchedules = new();
+    private int selectedTrainerScheduleId = 0;
+    private bool isInitializingTrainerSelection = false;
+    // Renew modal trainer selection
+    private int? renewTrainerId;
+    private int? renewTrainerScheduleId;
+    private List<project.Models.MembershipType> availableMembershipTypes = new List<project.Models.MembershipType>();
+    private List<Promotion> activePromotions = new List<Promotion>();
+
+    // QR Code Variables
+    private byte[]? qrCodeImage;
+    private byte[]? selectedMemberQrImage;
+    private bool showQrModal = false;
+
+    // Renew Membership Variables
+    private bool showRenewModal = false;
+    private Member? memberToRenew;
+    private int renewMembershipTypeId = 0;
+    private project.Models.MembershipType? renewMembershipType;
+    private string renewPaymentMethod = "Cash";
+    private int renewPromotionId = 0;
+    private Promotion? selectedRenewPromotion;
+    private decimal renewDiscountAmount = 0;
+    private decimal renewFinalPrice = 0;
+    private bool isRenewing = false;
+    private string? renewError;
+    private List<string> renewErrors = new List<string>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReleaseCompletedTrainerSchedulesAsync();
+        await LoadMembersFromDatabase();
+        await LoadTrainersFromDatabase();
+        await LoadTrainerSchedules();
+        await LoadMembershipTypesFromDatabase();
+        await LoadActivePromotions();
+    }
+
+    private async Task LoadActivePromotions()
+    {
+        try
+        {
+            var today = DateTime.Today;
+            activePromotions = await Context.Promotions
+                .AsNoTracking()
+                .Where(p => p.EndDate >= today)
+                .OrderByDescending(p => p.DiscountRate)
+                .ThenByDescending(p => p.StartDate)
+                .ToListAsync();
+        }
+        catch (Exception)
+        {
+            activePromotions = new List<Promotion>();
+        }
+    }
+
+    private async Task LoadTrainersFromDatabase(int? includeTrainerId = null)
+    {
+        try
+        {
+            availableTrainers = await FetchAvailableTrainersAsync(includeTrainerId);
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error loading trainers: {ex.Message}");
+        }
+    }
+
+    private async Task LoadRenewTrainersAsync(int? includeTrainerId = null)
+    {
+        try
+        {
+            availableRenewTrainers = await FetchAvailableTrainersAsync(includeTrainerId);
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error loading trainers: {ex.Message}");
+        }
+    }
+
+    private async Task<List<Trainer>> FetchAvailableTrainersAsync(int? includeTrainerId = null)
+    {
+        var bookedScheduleIdsQuery = GetBookedTrainerScheduleIdsQuery();
+
+        var availableTrainerIdsQuery = Context.TrainerSchedules
+            .Where(ts => ts.IsAvailable && !bookedScheduleIdsQuery.Contains(ts.TrainerScheduleID))
+            .Select(ts => ts.TrainerID)
+            .Distinct();
+
+        var trainersList = await Context.Trainers
+                .AsNoTracking()
+            .Where(t => availableTrainerIdsQuery.Contains(t.TrainerID))
+                .OrderBy(t => t.LastName)
+                .ThenBy(t => t.FirstName)
+                .ToListAsync();
+
+        if (includeTrainerId.HasValue && !trainersList.Any(t => t.TrainerID == includeTrainerId.Value))
+            {
+                var currentTrainer = await Context.Trainers
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.TrainerID == includeTrainerId.Value);
+                if (currentTrainer != null)
+                {
+                trainersList.Add(currentTrainer);
+                trainersList = trainersList
+                        .OrderBy(t => t.LastName)
+                        .ThenBy(t => t.FirstName)
+                        .ToList();
+                }
+            }
+
+        return trainersList;
+    }
+
+    private async Task LoadTrainerSchedules(int? includeScheduleId = null)
+    {
+        try
+        {
+            var bookedScheduleIdsQuery = GetBookedTrainerScheduleIdsQuery();
+            IQueryable<TrainerSchedule> query = Context.TrainerSchedules
+                .AsNoTracking()
+                .Include(ts => ts.Trainer);
+
+            if (includeScheduleId.HasValue)
+            {
+                query = query.Where(ts =>
+                    ts.TrainerScheduleID == includeScheduleId.Value ||
+                    (ts.IsAvailable && !bookedScheduleIdsQuery.Contains(ts.TrainerScheduleID)));
+            }
+            else
+            {
+                query = query.Where(ts => ts.IsAvailable && !bookedScheduleIdsQuery.Contains(ts.TrainerScheduleID));
+            }
+
+            trainerSchedules = await query
+                .OrderBy(ts => ts.DayOfWeek)
+                .ThenBy(ts => ts.StartTime)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error loading trainer schedules: {ex.Message}");
+        }
+    }
+
+    private async Task LoadMembershipTypesFromDatabase()
+    {
+        try
+        {
+            // Load all membership types (not just Basic and Premium, exclude archived)
+            availableMembershipTypes = await Context.MembershipTypes
+                .Where(mt => mt.IsArchived == false)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error loading membership types: {ex.Message}");
+        }
+    }
+
+    private async Task LoadMembersFromDatabase()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            // First, check and update expired memberships
+            await CheckAndUpdateExpiredMemberships();
+            
+            // Load members with related data (exclude archived)
+            members = await Context.Members
+                .Where(m => m.IsArchived == false)
+                .Include(m => m.Trainer)
+                .Include(m => m.TrainerSchedule)
+                .Include(m => m.MembershipType)
+                .Include(m => m.Payments)
+                .ToListAsync();
+            
+            // Calculate expiration dates for members that don't have one
+            bool hasChanges = false;
+            foreach (var member in members)
+            {
+                if (!member.ExpirationDate.HasValue && member.MembershipType != null)
+                {
+                    member.ExpirationDate = member.JoinDate.AddDays(member.MembershipType.DurationInDays);
+                    hasChanges = true;
+                }
+            }
+            
+            if (hasChanges)
+            {
+                await Context.SaveChangesAsync();
+                // Reload to get updated data
+                members = await Context.Members
+                    .Where(m => m.IsArchived == false)
+                    .Include(m => m.Trainer)
+                    .Include(m => m.TrainerSchedule)
+                    .Include(m => m.MembershipType)
+                    .Include(m => m.Payments)
+                    .ToListAsync();
+            }
+            
+            // Separate active and expired/inactive members
+            var today = DateTime.Today;
+            filteredMembers = members.Where(m => 
+                m.Status == "Active" && 
+                (m.ExpirationDate == null || m.ExpirationDate.Value.Date > today)
+            ).ToList();
+
+            expiredInactiveMembers = members.Where(m => 
+                m.Status == "Inactive" || 
+                (m.ExpirationDate.HasValue && m.ExpirationDate.Value.Date <= today)
+            ).OrderByDescending(m => m.ExpirationDate ?? DateTime.MinValue)
+            .ToList();
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error loading members: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private DateTime? CalculateExpirationDate(DateTime joinDate, int membershipTypeID)
+    {
+        var membershipType = availableMembershipTypes.FirstOrDefault(mt => mt.MembershipTypeID == membershipTypeID);
+        if (membershipType != null)
+        {
+            return joinDate.AddDays(membershipType.DurationInDays);
+        }
+        return null;
+    }
+
+    private string GetExpirationClass(DateTime expirationDate)
+    {
+        var daysUntilExpiration = (expirationDate.Date - DateTime.Today).Days;
+        
+        if (daysUntilExpiration < 0)
+            return "expiration-expired"; // Already expired
+        else if (daysUntilExpiration <= 7)
+            return "expiration-warning"; // Expiring soon (within 7 days)
+        else if (daysUntilExpiration <= 30)
+            return "expiration-approaching"; // Approaching expiration (within 30 days)
+        else
+            return "expiration-valid"; // Valid membership
+    }
+
+    private string GetStatusClass(Member member)
+    {
+        // Check if membership is expired based on expiration date
+        if (member.ExpirationDate.HasValue && member.ExpirationDate.Value.Date <= DateTime.Today)
+        {
+            return "status-inactive";
+        }
+
+        return member.Status.ToLower() switch
+        {
+            "active" => "status-active",
+            "inactive" => "status-inactive",
+            "suspended" => "status-suspended",
+            _ => "status-active"
+        };
+    }
+
+    private string GetStatusText(Member member)
+    {
+        if (member.ExpirationDate.HasValue && member.ExpirationDate.Value.Date <= DateTime.Today)
+            return "Inactive";
+        else
+            return member.Status;
+    }
+
+    private string GetInitials(string firstName, string lastName)
+    {
+        return $"{firstName?.FirstOrDefault()}{lastName?.FirstOrDefault()}".ToUpper();
+    }
+
+    private void HandleSearch()
+    {
+        var today = DateTime.Today;
+        var allMembers = members;
+
+        if (!string.IsNullOrWhiteSpace(searchQuery))
+        {
+            allMembers = members.Where(m =>
+                m.FirstName.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                m.LastName.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                m.Email.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                m.ContactNumber.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                m.Address.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                (m.Trainer != null && m.Trainer.FullName.Contains(searchQuery, StringComparison.OrdinalIgnoreCase))
+            ).ToList();
+        }
+
+        // Separate active and expired/inactive members
+        filteredMembers = allMembers.Where(m => 
+            m.Status == "Active" && 
+            (m.ExpirationDate == null || m.ExpirationDate.Value.Date > today)
+        ).ToList();
+
+        expiredInactiveMembers = allMembers.Where(m => 
+            m.Status == "Inactive" || 
+            (m.ExpirationDate.HasValue && m.ExpirationDate.Value.Date <= today)
+        ).OrderByDescending(m => m.ExpirationDate ?? DateTime.MinValue)
+        .ToList();
+    }
+
+    private void FilterExpiredMembers()
+    {
+        var today = DateTime.Today;
+        var baseQuery = members.Where(m =>
+            m.Status == "Inactive" ||
+            (m.ExpirationDate.HasValue && m.ExpirationDate.Value.Date <= today));
+
+        if (!string.IsNullOrWhiteSpace(expiredSearchQuery))
+        {
+            var query = expiredSearchQuery.Trim();
+            baseQuery = baseQuery.Where(m =>
+                m.FirstName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                m.LastName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                m.Email.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                m.ContactNumber.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                m.Address.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (m.Trainer != null && m.Trainer.FullName.Contains(query, StringComparison.OrdinalIgnoreCase))
+            );
+        }
+
+        expiredInactiveMembers = baseQuery
+            .OrderByDescending(m => m.ExpirationDate ?? DateTime.MinValue)
+            .ToList();
+    }
+
+    private void OnTrainerSelectionChanged()
+    {
+        if (currentMember.TrainerID.HasValue)
+        {
+            visibleTrainerSchedules = trainerSchedules
+                .Where(ts => ts.TrainerID == currentMember.TrainerID.Value)
+                .ToList();
+
+            if (isInitializingTrainerSelection &&
+                currentMember.TrainerScheduleID.HasValue &&
+                visibleTrainerSchedules.Any(ts => ts.TrainerScheduleID == currentMember.TrainerScheduleID.Value))
+            {
+                selectedTrainerScheduleId = currentMember.TrainerScheduleID.Value;
+            }
+            else
+            {
+                selectedTrainerScheduleId = 0;
+                currentMember.TrainerScheduleID = null;
+            }
+        }
+        else
+        {
+            visibleTrainerSchedules = new();
+            selectedTrainerScheduleId = 0;
+            currentMember.TrainerScheduleID = null;
+        }
+
+        OnTrainerScheduleChanged();
+    }
+
+    private void OnTrainerScheduleChanged()
+    {
+        currentMember.TrainerScheduleID = selectedTrainerScheduleId > 0
+            ? selectedTrainerScheduleId
+            : null;
+    }
+
+    private void OnRenewTrainerChanged()
+    {
+        UpdateRenewVisibleTrainerSchedules();
+        StateHasChanged();
+    }
+
+    private void UpdateRenewVisibleTrainerSchedules()
+    {
+        if (renewTrainerId.HasValue)
+        {
+            visibleRenewTrainerSchedules = trainerSchedules
+                .Where(ts => ts.TrainerID == renewTrainerId.Value)
+                .ToList();
+
+            if (!visibleRenewTrainerSchedules.Any(ts => ts.TrainerScheduleID == renewTrainerScheduleId))
+            {
+                renewTrainerScheduleId = null;
+            }
+        }
+        else
+        {
+            visibleRenewTrainerSchedules = new();
+            renewTrainerScheduleId = null;
+        }
+    }
+
+    private void OnRenewTrainerScheduleChanged()
+    {
+        // Intentionally left blank - binding updates renewTrainerScheduleId
+    }
+
+    private async Task OpenAddMemberModal()
+    {
+        isEditMode = false;
+        currentMember = new Member
+        {
+            JoinDate = DateTime.Now,
+            Status = "Active",
+            MembershipTypeID = 0, // Start with no selection
+            TrainerID = null,
+            ExpirationDate = null,
+            TrainerScheduleID = null
+        };
+        showValidationError = false;
+        validationErrors.Clear();
+        qrCodeImage = null;
+        showModal = true;
+        await LoadTrainersFromDatabase(null);
+        await LoadTrainerSchedules();
+        selectedTrainerScheduleId = 0;
+        visibleTrainerSchedules = new();
+        isInitializingTrainerSelection = false;
+        OnTrainerSelectionChanged();
+        StateHasChanged();
+    }
+
+    private async Task EditMember(Member member)
+    {
+        isEditMode = true;
+        currentMember = new Member
+        {
+            MemberID = member.MemberID,
+            FirstName = member.FirstName,
+            MiddleInitial = member.MiddleInitial,
+            LastName = member.LastName,
+            ContactNumber = member.ContactNumber,
+            Email = member.Email,
+            Address = member.Address,
+            JoinDate = member.JoinDate,
+            ExpirationDate = member.ExpirationDate,
+            Status = member.Status,
+            MembershipTypeID = member.MembershipTypeID,
+            TrainerID = member.TrainerID,
+            TrainerScheduleID = member.TrainerScheduleID
+        };
+        showValidationError = false;
+        validationErrors.Clear();
+
+        await GenerateQrCodeForMember();
+        selectedTrainerScheduleId = member.TrainerScheduleID ?? 0;
+        await LoadTrainersFromDatabase(currentMember.TrainerID);
+        await LoadTrainerSchedules(selectedTrainerScheduleId == 0 ? null : selectedTrainerScheduleId);
+        isInitializingTrainerSelection = true;
+        OnTrainerSelectionChanged();
+        isInitializingTrainerSelection = false;
+        showModal = true;
+        StateHasChanged();
+    }
+
+    private async void ShowQrCode(Member member)
+    {
+        selectedMember = member;
+        var qrImage = await MemberService.GenerateMemberQrCodeAsync(member.MemberID);
+        if (qrImage != null)
+        {
+            selectedMemberQrImage = qrImage;
+            showQrModal = true;
+            StateHasChanged();
+        }
+        else
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "Failed to generate QR code.");
+        }
+    }
+
+    private void CloseQrModal()
+    {
+        showQrModal = false;
+        selectedMember = null;
+        selectedMemberQrImage = null;
+        StateHasChanged();
+    }
+
+    private void ShowArchiveConfirmation(Member member)
+    {
+        selectedMember = member;
+        showArchiveConfirmation = true;
+        StateHasChanged();
+    }
+
+    private void CloseArchiveConfirmation()
+    {
+        showArchiveConfirmation = false;
+        selectedMember = null;
+        StateHasChanged();
+    }
+
+    private async Task ConfirmArchive()
+    {
+        if (selectedMember != null)
+        {
+            try
+            {
+                var previousScheduleId = selectedMember.TrainerScheduleID;
+                selectedMember.IsArchived = true;
+                selectedMember.Status = "Inactive"; // Set status to Inactive when archiving
+                Context.Members.Update(selectedMember);
+                await UpdateTrainerScheduleAvailability(previousScheduleId, null);
+                await Context.SaveChangesAsync();
+                await LoadMembersFromDatabase();
+                await LoadTrainersFromDatabase();
+                CloseArchiveConfirmation();
+                ToastService.ShowSuccess("Archived successfully");
+            }
+            catch (Exception ex)
+            {
+                ToastService.ShowError($"Error archiving member: {ex.Message}");
+            }
+        }
+    }
+
+    private bool ValidateForm()
+    {
+        validationErrors.Clear();
+
+        if (string.IsNullOrWhiteSpace(currentMember.FirstName))
+            validationErrors.Add("FirstName");
+
+        if (string.IsNullOrWhiteSpace(currentMember.LastName))
+            validationErrors.Add("LastName");
+
+        if (string.IsNullOrWhiteSpace(currentMember.ContactNumber))
+            validationErrors.Add("ContactNumber");
+        else
+        {
+            // Validate contact number is exactly 11 digits
+            var digitsOnly = new string(currentMember.ContactNumber.Where(char.IsDigit).ToArray());
+            if (digitsOnly.Length != 11)
+            {
+                validationErrors.Add("ContactNumber");
+            }
+            else
+            {
+                currentMember.ContactNumber = digitsOnly;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(currentMember.Email))
+            validationErrors.Add("Email");
+
+        if (string.IsNullOrWhiteSpace(currentMember.Address))
+            validationErrors.Add("Address");
+
+        if (currentMember.JoinDate == DateTime.MinValue)
+            validationErrors.Add("JoinDate");
+
+        if (currentMember.MembershipTypeID <= 0)
+            validationErrors.Add("MembershipTypeID");
+
+        if (currentMember.TrainerID.HasValue)
+        {
+            if (selectedTrainerScheduleId <= 0)
+            {
+                validationErrors.Add("TrainerScheduleID");
+            }
+        }
+        else
+        {
+            currentMember.TrainerScheduleID = null;
+            selectedTrainerScheduleId = 0;
+        }
+
+        showValidationError = validationErrors.Any();
+        return !showValidationError;
+    }
+
+    private bool HasError(string fieldName)
+    {
+        return validationErrors.Contains(fieldName);
+    }
+
+    private string ContactNumberInput
+    {
+        get => currentMember.ContactNumber;
+        set
+        {
+            // Strip non-numeric characters and limit to 11 digits
+            var digits = new string((value ?? string.Empty).Where(char.IsDigit).Take(11).ToArray());
+            currentMember.ContactNumber = digits;
+        }
+    }
+
+    private async Task SaveMember()
+    {
+        if (!ValidateForm())
+        {
+            StateHasChanged();
+            return;
+        }
+
+        try
+        {
+            if (isEditMode)
+            {
+                var existingMember = await Context.Members.FindAsync(currentMember.MemberID);
+                if (existingMember != null)
+                {
+                    var previousScheduleId = existingMember.TrainerScheduleID;
+                    existingMember.FirstName = currentMember.FirstName;
+                    existingMember.MiddleInitial = currentMember.MiddleInitial;
+                    existingMember.LastName = currentMember.LastName;
+                    existingMember.ContactNumber = currentMember.ContactNumber;
+                    existingMember.Email = currentMember.Email;
+                    existingMember.Address = currentMember.Address;
+                    existingMember.JoinDate = currentMember.JoinDate;
+                    existingMember.MembershipTypeID = currentMember.MembershipTypeID;
+                    existingMember.TrainerID = currentMember.TrainerID;
+                    existingMember.TrainerScheduleID = currentMember.TrainerScheduleID;
+                    
+                    // Calculate expiration date based on join date and membership type
+                    existingMember.ExpirationDate = CalculateExpirationDate(existingMember.JoinDate, existingMember.MembershipTypeID);
+                    
+                    UpdateMemberStatus(existingMember);
+                    await UpdateTrainerScheduleAvailability(previousScheduleId, existingMember.TrainerScheduleID);
+
+                    await Context.SaveChangesAsync();
+                    await Task.Delay(100); // Small delay to ensure UI is ready
+                    ToastService.ShowSuccess("Updated successfully");
+                    await LoadMembersFromDatabase();
+                    CloseModal();
+                }
+            }
+            else
+            {
+                var newMember = new Member
+                {
+                    FirstName = currentMember.FirstName,
+                    MiddleInitial = currentMember.MiddleInitial,
+                    LastName = currentMember.LastName,
+                    ContactNumber = currentMember.ContactNumber,
+                    Email = currentMember.Email,
+                    Address = currentMember.Address,
+                    JoinDate = currentMember.JoinDate,
+                    MembershipTypeID = currentMember.MembershipTypeID,
+                    TrainerID = currentMember.TrainerID,
+                    TrainerScheduleID = currentMember.TrainerScheduleID
+                };
+                
+                // Calculate expiration date based on join date and membership type
+                newMember.ExpirationDate = CalculateExpirationDate(newMember.JoinDate, newMember.MembershipTypeID);
+                UpdateMemberStatus(newMember);
+
+                Context.Members.Add(newMember);
+                await UpdateTrainerScheduleAvailability(null, newMember.TrainerScheduleID);
+                await Context.SaveChangesAsync();
+
+                currentMember.MemberID = newMember.MemberID;
+                await GenerateQrCodeForMember();
+                await Task.Delay(100); // Small delay to ensure UI is ready
+                ToastService.ShowSuccess("Added successfully");
+                await LoadMembersFromDatabase();
+                CloseModal();
+            }
+
+            await LoadTrainersFromDatabase();
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error saving member: {ex.Message}");
+        }
+    }
+
+    private async Task GenerateQrCodeForMember()
+    {
+        if (currentMember.MemberID > 0)
+        {
+            qrCodeImage = await MemberService.GenerateMemberQrCodeAsync(currentMember.MemberID);
+            StateHasChanged();
+        }
+    }
+
+    // ADD THIS MISSING METHOD
+    private async Task GenerateNewQrCode()
+    {
+        try
+        {
+            if (currentMember.MemberID > 0)
+            {
+                qrCodeImage = await MemberService.GenerateMemberQrCodeAsync(currentMember.MemberID);
+                StateHasChanged();
+                await JSRuntime.InvokeVoidAsync("alert", "New QR code generated!");
+            }
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error generating QR code: {ex.Message}");
+        }
+    }
+
+    private async Task PrintQrCode()
+    {
+        try
+        {
+            var imageData = selectedMemberQrImage ?? qrCodeImage;
+            if (imageData != null)
+            {
+                var success = await JSRuntime.InvokeAsync<bool>("printQRCode", Convert.ToBase64String(imageData));
+                if (!success)
+                {
+                    await JSRuntime.InvokeVoidAsync("alert", "Printing failed. Please try again.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error printing QR code: {ex.Message}");
+        }
+    }
+
+    private async Task DownloadQrCode()
+    {
+        try
+        {
+            var imageData = selectedMemberQrImage ?? qrCodeImage;
+            if (imageData != null)
+            {
+                var fileName = $"MemberQR_{selectedMember?.MemberID ?? currentMember.MemberID}_{DateTime.Now:yyyyMMddHHmmss}.png";
+                var success = await JSRuntime.InvokeAsync<bool>("downloadFile", Convert.ToBase64String(imageData), fileName, "image/png");
+
+                if (success)
+                {
+                    await JSRuntime.InvokeVoidAsync("alert", "QR code downloaded successfully!");
+                }
+                else
+                {
+                    await JSRuntime.InvokeVoidAsync("alert", "Failed to download QR code.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Error downloading QR code: {ex.Message}");
+        }
+    }
+
+    private void CloseModal()
+    {
+        showModal = false;
+        currentMember = new Member
+        {
+            MembershipTypeID = 1,
+            TrainerID = null,
+            Status = "Active",
+            TrainerScheduleID = null
+        };
+        showValidationError = false;
+        validationErrors.Clear();
+        qrCodeImage = null;
+        selectedTrainerScheduleId = 0;
+        visibleTrainerSchedules = new();
+        isInitializingTrainerSelection = false;
+        StateHasChanged();
+    }
+
+    private void UpdateMemberStatus(Member member)
+    {
+        if (member.ExpirationDate.HasValue && member.ExpirationDate.Value.Date < DateTime.Today)
+        {
+            member.Status = "Inactive";
+        }
+        else
+        {
+            member.Status = "Active";
+        }
+    }
+
+    // Check and update expired memberships
+    private async Task CheckAndUpdateExpiredMemberships()
+    {
+        try
+        {
+            var today = DateTime.Today;
+            var expiredMembers = await Context.Members
+                .Where(m => m.ExpirationDate.HasValue 
+                    && m.ExpirationDate.Value.Date < today 
+                    && m.Status != "Inactive")
+                .ToListAsync();
+
+            if (expiredMembers.Any())
+            {
+                foreach (var member in expiredMembers)
+                {
+                    member.Status = "Inactive";
+                }
+                await Context.SaveChangesAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Error updating expired memberships: {ex.Message}");
+        }
+    }
+
+    // Handle membership type change - recalculate expiration date
+    private void OnMembershipTypeChanged()
+    {
+        if (currentMember.MembershipTypeID > 0 && currentMember.JoinDate != DateTime.MinValue)
+        {
+            currentMember.ExpirationDate = CalculateExpirationDate(currentMember.JoinDate, currentMember.MembershipTypeID);
+            UpdateMemberStatus(currentMember);
+        }
+        else if (currentMember.MembershipTypeID == 0)
+        {
+            currentMember.ExpirationDate = null;
+            UpdateMemberStatus(currentMember);
+        }
+        StateHasChanged();
+    }
+
+    // Handle join date change - recalculate expiration date
+    private void OnJoinDateChanged()
+    {
+        if (currentMember.MembershipTypeID > 0 && currentMember.JoinDate != DateTime.MinValue)
+        {
+            currentMember.ExpirationDate = CalculateExpirationDate(currentMember.JoinDate, currentMember.MembershipTypeID);
+            UpdateMemberStatus(currentMember);
+        }
+        StateHasChanged();
+    }
+
+    private async Task UpdateTrainerScheduleAvailability(int? previousScheduleId, int? newScheduleId)
+    {
+        if (previousScheduleId.HasValue && previousScheduleId != newScheduleId)
+        {
+            await SetTrainerScheduleAvailability(previousScheduleId.Value, true);
+        }
+
+        if (newScheduleId.HasValue && newScheduleId != previousScheduleId)
+        {
+            await SetTrainerScheduleAvailability(newScheduleId.Value, false);
+        }
+    }
+
+    private async Task SetTrainerScheduleAvailability(int scheduleId, bool isAvailable)
+    {
+        var schedule = await Context.TrainerSchedules.FindAsync(scheduleId);
+        if (schedule != null)
+        {
+            schedule.IsAvailable = isAvailable;
+            Context.TrainerSchedules.Update(schedule);
+        }
+    }
+
+    private IQueryable<int> GetBookedTrainerScheduleIdsQuery()
+    {
+        var memberSchedules = Context.Members
+            .Where(m => !m.IsArchived && m.TrainerScheduleID.HasValue)
+            .Select(m => m.TrainerScheduleID!.Value);
+
+        var walkInSchedules = Context.WalkIns
+            .Where(w => !w.IsArchived && w.TrainerScheduleID.HasValue)
+            .Select(w => w.TrainerScheduleID!.Value);
+
+        return memberSchedules.Union(walkInSchedules);
+    }
+
+    private async Task ReleaseCompletedTrainerSchedulesAsync()
+    {
+        var coordinator = new TrainerScheduleCoordinator(DbContextFactory);
+        await coordinator.ReleaseCompletedScheduleBlocksAsync();
+    }
+
+    // Renew Membership Functions
+    private async void OpenRenewModal(Member member)
+    {
+        memberToRenew = member;
+        renewMembershipTypeId = member.MembershipTypeID > 0 ? member.MembershipTypeID : 0;
+        renewMembershipType = availableMembershipTypes.FirstOrDefault(mt => mt.MembershipTypeID == renewMembershipTypeId);
+        renewPaymentMethod = "Cash";
+        renewPromotionId = 0;
+        selectedRenewPromotion = null;
+        renewDiscountAmount = 0;
+        renewFinalPrice = renewMembershipType?.Price ?? 0;
+        renewError = null;
+        renewErrors.Clear();
+        renewTrainerId = member.TrainerID;
+        renewTrainerScheduleId = member.TrainerScheduleID;
+        await LoadRenewTrainersAsync(renewTrainerId);
+        var includeScheduleId = renewTrainerScheduleId.HasValue ? renewTrainerScheduleId.Value : (int?)null;
+        await LoadTrainerSchedules(includeScheduleId);
+        UpdateRenewVisibleTrainerSchedules();
+        await LoadActivePromotions();
+        showRenewModal = true;
+        CalculateRenewPrice();
+        StateHasChanged();
+    }
+
+    private void CloseRenewModal()
+    {
+        if (isRenewing) return;
+        showRenewModal = false;
+        memberToRenew = null;
+        renewMembershipTypeId = 0;
+        renewMembershipType = null;
+        renewPaymentMethod = "Cash";
+        renewPromotionId = 0;
+        selectedRenewPromotion = null;
+        renewDiscountAmount = 0;
+        renewFinalPrice = 0;
+        renewError = null;
+        renewErrors.Clear();
+        renewTrainerId = null;
+        renewTrainerScheduleId = null;
+        availableRenewTrainers = new();
+        visibleRenewTrainerSchedules = new();
+        StateHasChanged();
+    }
+
+    private void OnRenewMembershipTypeChanged()
+    {
+        renewMembershipType = availableMembershipTypes.FirstOrDefault(mt => mt.MembershipTypeID == renewMembershipTypeId);
+        CalculateRenewPrice();
+    }
+
+    private void OnRenewPromotionChanged()
+    {
+        selectedRenewPromotion = activePromotions.FirstOrDefault(p => p.PromoID == renewPromotionId);
+        CalculateRenewPrice();
+    }
+
+    private void CalculateRenewPrice()
+    {
+        if (renewMembershipType == null)
+        {
+            renewFinalPrice = 0;
+            renewDiscountAmount = 0;
+            return;
+        }
+
+        var originalPrice = renewMembershipType.Price;
+        
+        if (selectedRenewPromotion != null && selectedRenewPromotion.DiscountRate > 0)
+        {
+            renewDiscountAmount = originalPrice * (selectedRenewPromotion.DiscountRate / 100);
+            renewFinalPrice = originalPrice - renewDiscountAmount;
+        }
+        else
+        {
+            renewDiscountAmount = 0;
+            renewFinalPrice = originalPrice;
+        }
+        
+        StateHasChanged();
+    }
+
+    private bool HasRenewError(string fieldName)
+    {
+        return renewErrors.Contains(fieldName);
+    }
+
+    private bool ValidateRenewForm()
+    {
+        renewErrors.Clear();
+        renewError = null;
+
+        if (renewMembershipTypeId <= 0)
+            renewErrors.Add("MembershipTypeID");
+
+        if (string.IsNullOrWhiteSpace(renewPaymentMethod))
+            renewErrors.Add("PaymentMethod");
+
+        if (renewTrainerId.HasValue)
+        {
+            if (!renewTrainerScheduleId.HasValue)
+            {
+                renewErrors.Add("TrainerScheduleID");
+            }
+        }
+        else
+        {
+            renewTrainerScheduleId = null;
+        }
+
+        return !renewErrors.Any();
+    }
+
+    private async Task RenewMembershipAsync()
+    {
+        if (isRenewing || memberToRenew == null)
+            return;
+
+        if (!ValidateRenewForm())
+        {
+            renewError = "Please fill in all required fields.";
+            StateHasChanged();
+            return;
+        }
+
+        try
+        {
+            isRenewing = true;
+            renewError = null;
+            StateHasChanged();
+
+            // Fetch the member from database
+            var member = await Context.Members
+                .Include(m => m.MembershipType)
+                .FirstOrDefaultAsync(m => m.MemberID == memberToRenew.MemberID);
+
+            if (member == null)
+            {
+                renewError = "Member not found.";
+                isRenewing = false;
+                StateHasChanged();
+                return;
+            }
+
+            var previousScheduleId = member.TrainerScheduleID;
+
+            // Update membership
+            member.MembershipTypeID = renewMembershipTypeId;
+            member.Status = "Active";
+            var newExpirationDate = DateTime.Today.AddDays(renewMembershipType!.DurationInDays);
+            member.ExpirationDate = newExpirationDate;
+            member.TrainerID = renewTrainerId;
+            member.TrainerScheduleID = renewTrainerScheduleId;
+            await UpdateTrainerScheduleAvailability(previousScheduleId, member.TrainerScheduleID);
+            
+            // Mark member as modified
+            Context.Members.Update(member);
+
+            // Create payment record
+            var payment = new PaymentModel
+            {
+                MemberID = member.MemberID,
+                Amount = renewFinalPrice,
+                PaymentDate = DateTime.Now,
+                PaymentType = renewPaymentMethod
+            };
+            Context.Payments.Add(payment);
+
+            // Save promotion usage if selected (check if already used first)
+            if (selectedRenewPromotion != null && renewPromotionId > 0)
+            {
+                // Check if member has already used this promotion
+                var existingPromo = await Context.MemberPromos
+                    .FirstOrDefaultAsync(mp => mp.MemberID == member.MemberID && mp.PromotionID == selectedRenewPromotion.PromoID);
+                
+                if (existingPromo == null)
+                {
+                    // Only add if not already used
+                    var memberPromo = new MemberPromo
+                    {
+                        MemberID = member.MemberID,
+                        PromotionID = selectedRenewPromotion.PromoID,
+                        DateUsed = DateTime.Now
+                    };
+                    Context.MemberPromos.Add(memberPromo);
+                }
+                // If already used, just skip adding it (member can't use same promotion twice)
+            }
+
+            await Context.SaveChangesAsync();
+
+            // Reload data
+            await LoadMembersFromDatabase();
+            await LoadTrainersFromDatabase();
+
+            CloseRenewModal();
+            await JSRuntime.InvokeVoidAsync("alert", 
+                $"Membership renewed successfully for {member.FirstName} {member.LastName}!\n" +
+                $"New expiration date: {newExpirationDate:MM/dd/yyyy}\n" +
+                $"Amount paid: ₱{renewFinalPrice:N2}");
+        }
+        catch (Exception ex)
+        {
+            // Get more detailed error information
+            var errorMessage = ex.Message;
+            if (ex.InnerException != null)
+            {
+                errorMessage += $" | Inner: {ex.InnerException.Message}";
+            }
+            
+            renewError = $"Error renewing membership: {errorMessage}";
+            System.Diagnostics.Debug.WriteLine($"Renewal error: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"Stack trace: {ex.StackTrace}");
+            
+            // Log full exception details for debugging
+            if (ex.InnerException != null)
+            {
+                System.Diagnostics.Debug.WriteLine($"Inner exception: {ex.InnerException.Message}");
+            }
+        }
+        finally
+        {
+            isRenewing = false;
+            StateHasChanged();
+        }
+    }
+}
